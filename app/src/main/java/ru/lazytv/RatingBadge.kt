@@ -25,7 +25,9 @@ object RatingBadge {
         view.typeface = Typeface.DEFAULT_BOLD
         view.setBackgroundResource(R.drawable.bg_rating_pill)
         view.setPadding(padPx, padVerticalPx, padPx, padVerticalPx)
-        view.includeFontPadding = false
+        // the font padding is kept: without it the view is measured by the line height alone, and on a big screen the
+        // bold digits ("7.7") lose their lower pixels, the more so when the card grows under the focus
+        view.includeFontPadding = true
     }
 
     /** The height the rating plate gets with [style] (the line of "★ 8.6" plus the padding), for plates that must stand beside it equally tall. */
