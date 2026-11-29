@@ -222,6 +222,7 @@ class CatalogPageFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         signature = CatalogFilter.signature(requireContext(), category.id)
         renderButtons()
+        OfflineCover.listenClose(onPlateClosed)
         startOver()
     }
 
@@ -368,12 +369,39 @@ class CatalogPageFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        OfflineCover.unlistenClose(onPlateClosed)
         loadJob?.cancel()
         autoRetry?.cancel()
         super.onDestroyView()
     }
 
     private var autoRetry: Job? = null
+
+    /** The failure with an empty page, kept while the plate covers the screen; the plate's own words are shown instead. */
+    private var lastError: Throwable? = null
+
+    /** Nothing to show and the ask failed: the reason and the way to ask again. Never under the plate. */
+    private fun showFailure(error: Throwable) {
+        message.text = Errors.explain(error) + "\n" + Errors.details(error, "api.themoviedb.org")
+        message.visibility = View.VISIBLE
+        retryChip.visibility = View.VISIBLE
+        if (activity?.currentFocus == null) retryChip.requestFocus()
+        // the page asks again by itself: the owner should not have to press the button (a paused TMDB or a late network);
+        // the spinner keeps turning under the error so the empty screen does not look dead
+        skeletons = true
+        loading.caption("Повторим автоматически…")
+        loading.visibility = View.VISIBLE
+        autoRetry?.cancel()
+        autoRetry = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(AUTO_RETRY_MS)
+            if (isAdded && !isHidden && cards.size() == 0) retryNow()
+        }
+    }
+
+    /** The owner closed the plate while the page had nothing to show: the page says why now. */
+    private val onPlateClosed = {
+        if (isAdded && !busy && cards.size() == 0) lastError?.let { showFailure(it) }
+    }
 
     /** A "paused" TMDB (nothing opened it earlier) is asked again for real, not read from the pause. */
     private fun retryNow() {
@@ -385,6 +413,7 @@ class CatalogPageFragment : Fragment() {
     private fun startOver() {
         autoRetry?.cancel()
         loadJob?.cancel()
+        lastError = null
         skeletonCards = false
         cards.clear()
         grid.resetChosen()
@@ -425,7 +454,10 @@ class CatalogPageFragment : Fragment() {
             busy = false
             // a failed ask is repeated after a pause (the spinner keeps turning): one slow or dropped connection of a
             // set-top box must not leave the page empty or stuck
-            if (result.isFailure && failures < MAX_RETRIES) {
+            // the plate over the screen already says why nothing comes: under it the page asks nothing more and keeps
+            // its own words for the moment the plate is closed, so one failure is never shown twice at once
+            val underPlate = OfflineCover.blocking
+            if (result.isFailure && failures < MAX_RETRIES && !underPlate) {
                 failures++
                 // the system says "online" even behind a white list, so the page itself tells that the catalogue server is silent
                 if (skeletons) {
@@ -464,24 +496,13 @@ class CatalogPageFragment : Fragment() {
                     // a page that held only watched titles adds nothing: the next one is asked for at once
                     loadNext()
                 }
-            }.onFailure {
+            }.onFailure { error ->
                 failures = 0
                 if (cards.size() == 0) {
                     finished = true
-                    message.text = Errors.explain(it) + "\n" + Errors.details(it, "api.themoviedb.org")
-                    message.visibility = View.VISIBLE
-                    retryChip.visibility = View.VISIBLE
-                    if (activity?.currentFocus == null) retryChip.requestFocus()
-                    // the page asks again by itself: the owner should not have to press the button (a paused TMDB or a late network);
-                    // the spinner keeps turning under the error so the empty screen does not look dead
-                    skeletons = true
-                    loading.caption("Повторим автоматически…")
-                    loading.visibility = View.VISIBLE
-                    autoRetry?.cancel()
-                    autoRetry = viewLifecycleOwner.lifecycleScope.launch {
-                        kotlinx.coroutines.delay(AUTO_RETRY_MS)
-                        if (isAdded && !isHidden && cards.size() == 0) retryNow()
-                    }
+                    lastError = error
+                    // under the plate the page keeps quiet: the owner closed the plate to see the page's own words
+                    if (underPlate) loading.visibility = View.GONE else showFailure(error)
                 }
                 // a later page that failed is asked again on the next move of the cursor near the end
             }

@@ -207,11 +207,11 @@ object OfflineCover {
         started = true
         Connectivity.listenReach { ok ->
             if (!ok) dismissed = false
-            covers.forEach { (activity, cover) -> show(cover, blocked(activity)) }
+            covers.forEach { (_, cover) -> show(cover) }
             if (ok) top?.takeIf { !it.isFinishing && covers.containsKey(it) }?.recreate()
         }
         Connectivity.listen { online ->
-            covers.forEach { (activity, cover) -> show(cover, blocked(activity)) }
+            covers.forEach { (_, cover) -> show(cover) }
             // the screen in front is built again: whatever failed to load while the network was gone loads now
             if (online) top?.takeIf { !it.isFinishing && covers.containsKey(it) }?.recreate()
         }
@@ -222,18 +222,23 @@ object OfflineCover {
         if (activity is PlayerActivity) return
         Connectivity.check()
         val cover = covers.getOrPut(activity) { build(activity) }
-        show(cover, blocked(activity))
+        show(cover)
     }
 
     /** The user closed the plate of a silent server: the cached lists and cards (RUTUBE, torrents) can still be used. Reset by the next loss. */
-    private var dismissed = false
+    @Volatile private var dismissed = false
 
-    /** No network at all covers every screen for good; a silent catalogue server covers it until the user closes the plate. */
-    private fun blocked(activity: Activity): Boolean {
-        if (!Connectivity.online) return true
-        if (Connectivity.reachable) return false
-        return !dismissed
-    }
+    /** Told when the owner closes the plate: a page that kept its error quiet under it speaks up now. */
+    private val closeListeners = mutableListOf<() -> Unit>()
+
+    fun listenClose(listener: () -> Unit) { closeListeners.add(listener) }
+    fun unlistenClose(listener: () -> Unit) { closeListeners.remove(listener) }
+
+    /**
+     * No network at all covers every screen for good; a silent catalogue server covers it until the user closes the plate.
+     * Read by the pages too: under the plate they keep their own errors to themselves, otherwise one failure reads as two.
+     */
+    val blocking: Boolean get() = !Connectivity.online || (!Connectivity.reachable && !dismissed)
 
     private val badges = WeakHashMap<Activity, TextView>()
     private val tips = WeakHashMap<Activity, TextView>()
@@ -253,7 +258,7 @@ object OfflineCover {
         val size = (36 * density).toInt()
         val decor = activity.window.decorView as ViewGroup
         val tip = TextView(activity).apply {
-            text = "Доступ к интернету не восстановлен"
+            text = "Каталог по-прежнему не отвечает"
             setTextColor(Color.WHITE)
             textSize = 13f
             setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
@@ -291,14 +296,26 @@ object OfflineCover {
         tips[activity] = tip
     }
 
-    private fun show(cover: FrameLayout, offline: Boolean) {
+    private fun show(cover: FrameLayout) {
         updateBadges()
+        // one source for the words: a silent catalogue server is not a lost internet, and telling the owner to switch the
+        // internet on then is a lie he cannot act on
+        val online = Connectivity.online
+        cover.findViewWithTag<TextView?>("head")?.text =
+            if (online) "Каталог не отвечает" else "Доступ к интернету потерян"
+        cover.findViewWithTag<TextView?>("body")?.text =
+            if (online) "Сервер каталога не отвечает.\nПриложение продолжит работу, как только связь с ним появится."
+            else "Включите интернет.\nПриложение продолжит работу, как только связь появится."
         // the close button only where there is some network: without any, nothing works under the plate
-        cover.findViewWithTag<android.view.View>("close")?.visibility =
-            if (Connectivity.online) android.view.View.VISIBLE else android.view.View.GONE
-        cover.visibility = if (offline) android.view.View.VISIBLE else android.view.View.GONE
-        // on a TV the cursor must not wander under the plate: the plate holds the focus
-        if (offline) cover.requestFocus()
+        val close = cover.findViewWithTag<android.view.View>("close")
+        close?.visibility = if (online) android.view.View.VISIBLE else android.view.View.GONE
+        cover.visibility = if (blocking) android.view.View.VISIBLE else android.view.View.GONE
+        // on a TV the cursor must not wander under the plate: the plate holds the focus, and the button takes it when it
+        // is there (the plate itself takes the keys before its child, so a focus on the plate would make the button mute)
+        if (blocking) {
+            val held = close != null && close.visibility == android.view.View.VISIBLE && close.requestFocus()
+            if (!held) cover.requestFocus()
+        }
     }
 
     fun paused(activity: Activity) {
@@ -307,6 +324,15 @@ object OfflineCover {
 
     private fun build(activity: Activity): FrameLayout {
         val density = activity.resources.displayMetrics.density
+        val close = android.widget.Button(activity).apply {
+            tag = "close"
+            text = "Закрыть"
+            setOnClickListener {
+                dismissed = true
+                covers.forEach { (_, c) -> show(c) }
+                closeListeners.toList().forEach { it() }
+            }
+        }
         val cover = FrameLayout(activity).apply {
             setBackgroundColor(PAGE_COVER)
             // takes every touch: the screen under the plate is not used
@@ -316,8 +342,16 @@ object OfflineCover {
             // the close button takes the focus first, the plate itself only when there is nothing else
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             visibility = android.view.View.GONE
-            // the remote keys are taken too, only Back goes through (the app can still be left)
-            setOnKeyListener { _, keyCode, _ -> keyCode != android.view.KeyEvent.KEYCODE_BACK }
+            // the remote keys are taken too, only Back goes through (the app can still be left) and the keys of the
+            // button, otherwise the plate takes the key before its child and "Закрыть" cannot be pressed at all
+            setOnKeyListener { _, keyCode, _ ->
+                val pressesClose = close.visibility == android.view.View.VISIBLE &&
+                    (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                        keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                        keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                        keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A)
+                keyCode != android.view.KeyEvent.KEYCODE_BACK && !pressesClose
+            }
         }
         val tv = DeviceType.isTv(activity)
         val column = LinearLayout(activity).apply {
@@ -326,12 +360,14 @@ object OfflineCover {
             setPadding((32 * density).toInt(), 0, (32 * density).toInt(), 0)
         }
         column.addView(TextView(activity).apply {
+            tag = "head"
             text = "Доступ к интернету потерян"
             setTextColor(Color.WHITE)
             textSize = if (tv) 30f else 20f
             gravity = Gravity.CENTER
         })
         column.addView(TextView(activity).apply {
+            tag = "body"
             text = "Включите интернет.\nПриложение продолжит работу, как только связь появится."
             setTextColor(TEXT_MUTED)
             textSize = if (tv) 22f else 15f
@@ -339,14 +375,7 @@ object OfflineCover {
             setPadding(0, (8 * density).toInt(), 0, (20 * density).toInt())
         })
         column.addView(ProgressBar(activity).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) })
-        column.addView(android.widget.Button(activity).apply {
-            tag = "close"
-            text = "Закрыть"
-            setOnClickListener {
-                dismissed = true
-                covers.forEach { (a, c) -> show(c, blocked(a)) }
-            }
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (24 * density).toInt() })
+        column.addView(close, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (24 * density).toInt() })
         cover.addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         (activity.window.decorView as ViewGroup).addView(cover, ViewGroup.LayoutParams(-1, -1))
         buildBadge(activity)

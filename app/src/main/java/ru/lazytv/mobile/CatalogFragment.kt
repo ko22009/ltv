@@ -71,7 +71,23 @@ class CatalogFragment : Fragment() {
             CatalogFilter.save(requireContext(), category.id, CatalogFilter())
             startOver()
         }
+        ru.lazytv.OfflineCover.listenClose(onPlateClosed)
         startOver()
+    }
+
+    /** The failure of the first page, kept while the plate covers the screen; the plate's own words are shown instead. */
+    private var pendingError: Throwable? = null
+
+    private fun showError() {
+        val b = _binding ?: return
+        val error = pendingError ?: return
+        pendingError = null
+        b.messageText.text = Errors.explain(error)
+        b.messageText.visibility = View.VISIBLE
+    }
+
+    private val onPlateClosed = {
+        if (_binding != null && adapter.realCount == 0) showError()
     }
 
     /** The captions of the buttons and the line with what is chosen. */
@@ -110,6 +126,7 @@ class CatalogFragment : Fragment() {
     private fun startOver() {
         loadJob?.cancel()
         quietRetries = 0
+        pendingError = null
         val ctx = requireContext()
         signature = CatalogFilter.signature(ctx, category.id)
         renderButtons()
@@ -163,14 +180,17 @@ class CatalogFragment : Fragment() {
                 finished = true
                 if (adapter.realCount == 0) {
                     adapter.setItems(emptyList())
-                    b.messageText.text = Errors.explain(it)
-                    b.messageText.visibility = View.VISIBLE
+                    // the plate over the screen already says why nothing comes: the page keeps its own words for the
+                    // moment the plate is closed, so one failure is never shown twice at once
+                    pendingError = it
+                    if (!ru.lazytv.OfflineCover.blocking) showError()
                 }
             }
         }
     }
 
     override fun onDestroyView() {
+        ru.lazytv.OfflineCover.unlistenClose(onPlateClosed)
         super.onDestroyView()
         loadJob?.cancel()
         _binding = null
