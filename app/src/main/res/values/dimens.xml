@@ -1,5 +1,0 @@
-<resources>
-
-    <!-- Content starts 92 layout units (138 px on 1080p) from the left edge: 68 icon rail + 24 gap. The dp value is right for 240 dpi; values-xhdpi and values-tvdpi give the same pixels on the other TV densities -->
-    <dimen name="page_padding_start">92dp</dimen>
-</resources>

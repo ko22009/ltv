@@ -122,7 +122,9 @@ class FavoritesPageFragment : Fragment() {
         lastFocus = null
         scroll.scrollTo(0, 0)
         val scale = resources.displayMetrics.widthPixels / 1280f
-        val pad = resources.getDimensionPixelSize(R.dimen.page_padding_start)
+        // the same left edge as the title and rows of the other pages ("Фильмы", "Сериалы") and of the settings: the
+        // padding is counted from the screen width, so an overridden screen size (a small TV) does not shift the page
+        val pad = (92 * scale).toInt()
 
         content.addView(TextView(ctx).apply {
             text = "Закладки"
