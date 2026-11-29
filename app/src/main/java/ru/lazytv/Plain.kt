@@ -263,6 +263,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             chosen = position
             onSelected?.invoke(position)
         }
+        // the frame and the glow are drawn over the neighbours: the whole grid is repainted on a change of the focus card,
+        // otherwise the halo of the card that just lost the focus stays on the edge of its neighbour
+        invalidate()
     }
 
     /**
