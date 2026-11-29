@@ -92,9 +92,9 @@ class SearchPageFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val page = LinearLayout(requireContext())
         page.orientation = LinearLayout.VERTICAL
-        // the page sits to the right of the icon rail; the top margin matches the rows of the other pages
-        // (the left edge is where the cards of the rows start, to the right of the icon rail)
-        page.setPadding(px(92), px(24), px(48), px(16))
+        // the page sits to the right of the icon rail (the left edge is where the cards of the rows start); there are no
+        // top and bottom margins, so the top indent is kept by the search bar and the cards go down to the bottom edge
+        page.setPadding(px(92), 0, px(48), 0)
         // the focused card grows past its cell: the page must not cut it
         page.clipChildren = false
         page.clipToPadding = false
@@ -171,6 +171,8 @@ class SearchPageFragment : Fragment() {
         // otherwise the phrases run past it into the free part of the grid cell
         val top = LinearLayout(requireContext())
         top.orientation = LinearLayout.VERTICAL
+        // the top indent of the page is kept here: the page itself has no top margin any more
+        top.setPadding(0, px(24), 0, 0)
         top.addView(searchBar, LinearLayout.LayoutParams(-1, -2))
         top.addView(historyBlock)
         page.addView(top, LinearLayout.LayoutParams(-1, -2).apply { rightMargin = barCut })
@@ -199,7 +201,8 @@ class SearchPageFragment : Fragment() {
                 (holder.itemView as? TitleCard)?.setPicked(title != null && showingRecent && editing && key(title) in picked)
             }
         }
-        grid = titleCardGrid(requireContext(), scale, cards, COLUMNS)
+        // no reserved strip under the last row: the cards reach the bottom edge of the page
+        grid = titleCardGrid(requireContext(), scale, cards, COLUMNS, bottom = 0)
         grid.stayWhenShown = true
         // up from the first row goes to the nearest controls above instead of getting stuck inside the grid
         grid.keyIntercept = { event ->

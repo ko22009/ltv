@@ -48,7 +48,8 @@ class PersonActivity : Activity() {
         barsLikeCalmBackground()
         val page = LinearLayout(this)
         page.orientation = LinearLayout.VERTICAL
-        if (isMobileUi()) page.setPadding(px(16), px(16), px(16), px(8)) else page.setPadding(px(64), px(36), px(64), px(16))
+        // on TV the page has no top and bottom margins: the header keeps its own indent and the filmography goes to the edge
+        if (isMobileUi()) page.setPadding(px(16), px(16), px(16), px(8)) else page.setPadding(px(64), 0, px(64), 0)
         // the focused card grows past the page padding at the sides: the page must not cut it there
         page.clipToPadding = false
 
@@ -58,6 +59,8 @@ class PersonActivity : Activity() {
         val title = label(fallbackName, if (isMobileUi()) 24f else 34f).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
         val header = LinearLayout(this)
         header.gravity = Gravity.CENTER_VERTICAL
+        // the page has no top margin on TV: the header keeps the indent
+        if (!isMobileUi()) header.setPadding(0, px(36), 0, 0)
         header.addView(back, LinearLayout.LayoutParams(px(56), px(56)).apply { rightMargin = px(16) })
         header.addView(title)
         page.addView(header)
@@ -106,6 +109,9 @@ class PersonActivity : Activity() {
                         return@onSuccess
                     }
                     val grid = titleCardGrid(this, scale, cards, columns)
+                    // no reserved strip under the last row on TV: the cards reach the page's bottom edge (the glow is cut
+                    // by the screen)
+                    grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, 0)
                     page.addView(grid, titleGridParams(scale))
                     cards.addAll(0, person.credits.map { it.title })
                     back.nextFocusDownId = (readMore ?: grid).id

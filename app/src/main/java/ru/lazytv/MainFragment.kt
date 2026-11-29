@@ -688,7 +688,8 @@ class SettingsPageFragment : Fragment() {
         fun px(v: Int) = (v * scale).toInt()
         val page = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(92), px(24), px(48), px(16))
+            // no top and bottom margins: the title keeps its own indent and the tiles go down to the bottom edge
+            setPadding(px(92), 0, px(48), 0)
             clipChildren = false
             clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(resources.displayMetrics.widthPixels, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -697,6 +698,7 @@ class SettingsPageFragment : Fragment() {
             text = "Настройки"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale)
+            setPadding(0, px(24), 0, 0)
         })
         val tiles = ItemList(SettingsSectionPresenter()).apply { addAll(0, SETTINGS_SECTIONS) }
         tiles.listener = object : ItemList.Listener() {
@@ -716,7 +718,7 @@ class SettingsPageFragment : Fragment() {
         val gap = ((24f * CARD_SCALE + 6f) * scale).toInt()
         // the same side room as the other grids keep round their cards (Cards.kt)
         val side = (GRID_EDGE_SIDE * scale).toInt()
-        val grid = titleCardGrid(requireContext(), scale, tiles, COLUMNS, spacing = gap, titleCards = false)
+        val grid = titleCardGrid(requireContext(), scale, tiles, COLUMNS, spacing = gap, titleCards = false, bottom = 0)
         this.grid = grid
         grid.stayWhenShown = true
         val gridWidth = COLUMNS * (px(290) + gap) + 2 * side

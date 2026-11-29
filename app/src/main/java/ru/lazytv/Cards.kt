@@ -401,7 +401,16 @@ private const val GRID_TOP_GAP = 2
  * under the header instead of running over it. Put it in the page with [titleGridParams], which keeps the cards where
  * the page's edge is.
  */
-fun titleCardGrid(context: Context, scale: Float, list: ItemList, columns: Int, spacing: Int = (6 * scale).toInt(), titleCards: Boolean = true): CardGridView {
+fun titleCardGrid(
+    context: Context,
+    scale: Float,
+    list: ItemList,
+    columns: Int,
+    spacing: Int = (6 * scale).toInt(),
+    titleCards: Boolean = true,
+    // room for the glow under the last row; a page without bottom margins passes 0 and the cards reach its edge
+    bottom: Int = (GRID_EDGE_BOTTOM * scale).toInt(),
+): CardGridView {
     // a touch screen has no cursor: the page keeps its plain list of tiles
     val side = (GRID_EDGE_SIDE * scale).toInt()
     // a vertical grid must not slide sideways under a mouse or a finger: the horizontal part of a drag is dropped
@@ -466,7 +475,7 @@ fun titleCardGrid(context: Context, scale: Float, list: ItemList, columns: Int, 
         }
     }.apply {
         id = View.generateViewId()
-        setPadding(side, (GRID_EDGE_TOP * scale).toInt(), side, (GRID_EDGE_BOTTOM * scale).toInt())
+        setPadding(side, (GRID_EDGE_TOP * scale).toInt(), side, bottom)
         // the focused card grows into the padding: clipping it there would cut the enlarged card at the page's edge
         clipToPadding = false
         clipChildren = false

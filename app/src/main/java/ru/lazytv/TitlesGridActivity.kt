@@ -46,13 +46,16 @@ class TitlesGridActivity : Activity() {
         barsLikeCalmBackground()
         val page = LinearLayout(this)
         page.orientation = LinearLayout.VERTICAL
-        if (isMobileUi()) page.setPadding(px(16), px(16), px(16), px(8)) else page.setPadding(px(64), px(36), px(64), px(16))
+        // on TV the page has no top and bottom margins: the header keeps its own indent and the cards go to the bottom edge
+        if (isMobileUi()) page.setPadding(px(16), px(16), px(16), px(8)) else page.setPadding(px(64), 0, px(64), 0)
         // the focused card grows past the page padding at the sides: the page must not cut it there
         page.clipToPadding = false
         // the way back for a remote with no Back key or a mouse, same round button as on the title card
         val back = backButton(this, scale) { finish() }
         val header = LinearLayout(this)
         header.gravity = Gravity.CENTER_VERTICAL
+        // the page has no top margin on TV: the header keeps the indent
+        if (!isMobileUi()) header.setPadding(0, px(36), 0, 0)
         header.addView(back, LinearLayout.LayoutParams(px(56), px(56)).apply { rightMargin = px(16) })
         header.addView(label(more.title, if (isMobileUi()) 24f else 34f).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) })
         page.addView(header)
@@ -80,6 +83,8 @@ class TitlesGridActivity : Activity() {
             }
         }
         grid = titleCardGrid(this, scale, cards, columns)
+        // no reserved strip under the last row on TV: the cards reach the page's bottom edge (the glow is cut by the screen)
+        if (!isMobileUi()) grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, 0)
         back.nextFocusDownId = grid.id
         grid.keyIntercept = { event ->
             val up = event.action == android.view.KeyEvent.ACTION_DOWN && event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP

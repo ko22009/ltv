@@ -176,10 +176,9 @@ class CatalogPageFragment : Fragment() {
                 }
             }
         }
-        grid = titleCardGrid(requireContext(), scale, cards, COLUMNS)
         // no reserved strip under the last row: the cards reach the page's bottom edge (the glow of the bottom row is cut
         // by the screen edge)
-        grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, 0)
+        grid = titleCardGrid(requireContext(), scale, cards, COLUMNS, bottom = 0)
         // up from the first row of the grid is sent to the buttons by hand
         grid.keyIntercept = { event ->
             val up = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP && event.action == android.view.KeyEvent.ACTION_DOWN
