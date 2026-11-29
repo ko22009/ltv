@@ -139,6 +139,11 @@ public final class DpiBypass {
 
     public static void clearCache() {
         CACHE.clear();
+        // an answer asked for before the change of network must not be put back after it
+        DOH_GENERATION++;
+        DOH_CACHE.clear();
+        DOH_MISS.clear();
+        DOH_PENDING.clear();
     }
 
     /** The way the app reaches [host] now, in words for the settings screen (decides it first if it was not decided yet). */
@@ -465,13 +470,31 @@ public final class DpiBypass {
 
         @Override
         public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
-            if (sa instanceof InetSocketAddress && uri.getHost() != null
-                    && (((InetSocketAddress) sa).getPort() == CONNECT_PORT
-                    || (((InetSocketAddress) sa).getPort() >= EXTRA_CONNECT_BASE
-                    && ((InetSocketAddress) sa).getPort() < EXTRA_CONNECT_BASE + STRATEGIES.length)
-                    || ((InetSocketAddress) sa).getPort() == APP_PROXY_PORT)) {
-                CACHE.remove(uri.getHost().toLowerCase());
-            } else if (previous != null) {
+            String host = uri.getHost() == null ? null : uri.getHost().toLowerCase();
+            boolean ours = false;
+            if (host != null && sa instanceof InetSocketAddress) {
+                int port = ((InetSocketAddress) sa).getPort();
+                if (port == 443) {
+                    // a direct connection failed: the address the system DNS gave may be gone (a stub), so the next
+                    // request picks the way anew; a "dead" pause is kept, that pause is what it is for
+                    ours = true;
+                    Decision decided = CACHE.get(host);
+                    if (decided != null && !decided.dead) {
+                        CACHE.remove(host, decided);
+                        DOH_CACHE.remove(host);
+                    }
+                }
+                if (port == CONNECT_PORT
+                        || (port >= EXTRA_CONNECT_BASE && port < EXTRA_CONNECT_BASE + STRATEGIES.length)
+                        || port == APP_PROXY_PORT) {
+                    ours = true;
+                    CACHE.remove(host);
+                    // the resolved address is dropped too: posters and lists must not go to it after it failed
+                    DOH_CACHE.remove(host);
+                    DOH_MISS.remove(host);
+                }
+            }
+            if (!ours && previous != null) {
                 previous.connectFailed(uri, sa, ioe);
             }
         }
@@ -507,6 +530,9 @@ public final class DpiBypass {
     }
 
     private static Decision probe(String host) {
+        // the address of a blocked-by-DNS name is asked over https before the probes: their short windows must be spent
+        // on the connection, not on a lookup
+        ensureResolved(host);
         int direct = handshake(host, null, DIRECT_TIMEOUT_MS);
         log(host + " direct handshake: " + direct);
         if (direct != V_BLOCKED) {
@@ -834,7 +860,30 @@ public final class DpiBypass {
         }
     }
 
-    private static final ConcurrentHashMap<String, InetAddress> DOH_CACHE = new ConcurrentHashMap<String, InetAddress>();
+    private static final ConcurrentHashMap<String, DohAnswer> DOH_CACHE = new ConcurrentHashMap<String, DohAnswer>();
+    private static final ConcurrentHashMap<String, Long> DOH_MISS = new ConcurrentHashMap<String, Long>();
+    private static final ConcurrentHashMap<String, FutureTask<InetAddress>> DOH_PENDING =
+            new ConcurrentHashMap<String, FutureTask<InetAddress>>();
+    /** Bumped when the answers are thrown away, so a lookup started before that does not put its stale answer back. */
+    private static volatile int DOH_GENERATION = 0;
+    private static final String[] DOH_ENDPOINTS = {
+            "https://dns.nextdns.io/dns-query?name=", "https://1.1.1.1/dns-query?name=", "https://8.8.8.8/resolve?name="};
+    // CloudFront hands out short-lived addresses, so an answer is not kept forever; a network change clears it all
+    private static final long DOH_TTL_MS = 10 * 60 * 1000L;
+    // the resolvers are asked at once, but a probe must not lose more than this to a lookup
+    private static final long DOH_WAIT_MS = 5000;
+    // a name no resolver gives an address for is left alone for a while, so a hopeless host does not flood the resolvers
+    private static final long DOH_MISS_MS = 30 * 1000L;
+
+    private static final class DohAnswer {
+        final InetAddress address;
+        final long expires;
+
+        DohAnswer(InetAddress address, long ttl) {
+            this.address = address;
+            this.expires = System.currentTimeMillis() + ttl;
+        }
+    }
 
     /** System DNS first; when it fails or lies, ask a public resolver over HTTPS (JSON API). */
     private static InetAddress resolve(String host) {
@@ -842,38 +891,147 @@ public final class DpiBypass {
         if (system != null) {
             return system;
         }
-        InetAddress cached = DOH_CACHE.get(host);
-        if (cached != null) {
-            return cached;
+        return resolveHttps(host);
+    }
+
+    /**
+     * A name whose system answer is a stub (127.0.0.1) is looked up over https before any timed probe: the tunnel then
+     * finds the address at once instead of losing the whole probe to a slow lookup. A warm answer or a fresh failure is
+     * taken as it is: the probe asks several times and every ask must not wait for the system DNS again.
+     */
+    private static void ensureResolved(String host) {
+        if (isLocal(host)) {
+            return;
         }
-        String[] endpoints = {"https://1.1.1.1/dns-query?name=", "https://8.8.8.8/resolve?name="};
-        for (String endpoint : endpoints) {
+        DohAnswer known = DOH_CACHE.get(host);
+        if (known != null && known.expires > System.currentTimeMillis()) {
+            return;
+        }
+        Long miss = DOH_MISS.get(host);
+        if (miss != null && System.currentTimeMillis() - miss < DOH_MISS_MS) {
+            return;
+        }
+        if (resolveSystem(host) != null) {
+            return;
+        }
+        resolveHttps(host);
+    }
+
+    /** The address by DoH, one lookup per name even when several tunnels wait for it at the same time. */
+    private static InetAddress resolveHttps(final String host) {
+        DohAnswer known = DOH_CACHE.get(host);
+        if (known != null) {
+            if (known.expires > System.currentTimeMillis()) {
+                return known.address;
+            }
+            DOH_CACHE.remove(host, known);
+        }
+        Long miss = DOH_MISS.get(host);
+        if (miss != null && System.currentTimeMillis() - miss < DOH_MISS_MS) {
+            return null;
+        }
+        final int generation = DOH_GENERATION;
+        FutureTask<InetAddress> task = new FutureTask<InetAddress>(new Callable<InetAddress>() {
+            @Override
+            public InetAddress call() {
+                InetAddress found;
+                try {
+                    found = askResolvers(host);
+                } catch (java.util.concurrent.TimeoutException slow) {
+                    // a slow network is not a dead name: no negative mark, the next ask tries again
+                    log(host + " no answer over https in " + DOH_WAIT_MS + " ms");
+                    return null;
+                } catch (Exception e) {
+                    log(host + " no address over https: " + e);
+                    found = null;
+                }
+                if (found != null) {
+                    if (generation == DOH_GENERATION) {
+                        DOH_CACHE.put(host, new DohAnswer(found, DOH_TTL_MS));
+                        DOH_MISS.remove(host);
+                    }
+                } else if (generation == DOH_GENERATION) {
+                    DOH_MISS.put(host, System.currentTimeMillis());
+                }
+                return found;
+            }
+        });
+        FutureTask<InetAddress> existing = DOH_PENDING.putIfAbsent(host, task);
+        if (existing == null) {
             try {
-                java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                        new java.net.URL(endpoint + host + "&type=A").openConnection(Proxy.NO_PROXY);
-                c.setConnectTimeout(4000);
-                c.setReadTimeout(4000);
-                c.setRequestProperty("Accept", "application/dns-json");
-                InputStream in = c.getInputStream();
-                java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+                task.run();
+            } finally {
+                DOH_PENDING.remove(host, task);
+            }
+            existing = task;
+        }
+        try {
+            return existing.get(DOH_WAIT_MS + 2000, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** All resolvers are asked at once: on a slow network the second answer must not wait for the first to time out. */
+    private static InetAddress askResolvers(final String host) throws Exception {
+        List<Callable<InetAddress>> jobs = new ArrayList<Callable<InetAddress>>();
+        for (final String endpoint : DOH_ENDPOINTS) {
+            jobs.add(new Callable<InetAddress>() {
+                @Override
+                public InetAddress call() throws Exception {
+                    try {
+                        InetAddress address = askResolver(endpoint, host);
+                        if (address == null) {
+                            throw new IOException("no address in the answer");
+                        }
+                        return address;
+                    } catch (Exception e) {
+                        log(host + " doh failed (" + endpoint + "): " + e);
+                        throw e;
+                    }
+                }
+            });
+        }
+        return POOL.invokeAny(jobs, DOH_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /** One JSON answer of a public resolver; null when the answer carries no usable IPv4. */
+    private static InetAddress askResolver(String endpoint, String host) throws IOException {
+        long started = System.currentTimeMillis();
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                new java.net.URL(endpoint + host + "&type=A").openConnection(Proxy.NO_PROXY);
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        try {
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(4000);
+            c.setRequestProperty("Accept", "application/dns-json");
+            InputStream in = c.getInputStream();
+            try {
                 byte[] buf = new byte[2048];
                 for (int n; (n = in.read(buf)) > 0; ) {
                     body.write(buf, 0, n);
                 }
-                java.util.regex.Matcher m = java.util.regex.Pattern
-                        .compile("\"type\":1,[^}]*?\"data\":\"([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)\"").matcher(body.toString("UTF-8"));
-                while (m.find()) {
-                    InetAddress a = InetAddress.getByName(m.group(1));
-                    if (usable(a)) {
-                        DOH_CACHE.put(host, a);
-                        log(host + " resolved over https: " + a.getHostAddress());
-                        return a;
-                    }
+            } finally {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
                 }
-            } catch (Exception e) {
-                log("doh failed (" + endpoint + "): " + e);
+            }
+        } finally {
+            c.disconnect();
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"type\":1,[^}]*?\"data\":\"([0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+)\"").matcher(body.toString("UTF-8"));
+        while (m.find()) {
+            InetAddress a = InetAddress.getByName(m.group(1));
+            if (usable(a)) {
+                log(host + " resolved over https: " + a.getHostAddress() + " by " + endpoint + " in "
+                        + (System.currentTimeMillis() - started) + " ms");
+                return a;
             }
         }
+        log(host + " answer from " + endpoint + " has no address (" + body.size() + " bytes, "
+                + (System.currentTimeMillis() - started) + " ms)");
         return null;
     }
 
@@ -913,6 +1071,13 @@ public final class DpiBypass {
                 }
                 raw.connect(new InetSocketAddress(address, 443), timeoutMs);
             } else {
+                // the local front-end resolves the name itself (over https when the system DNS is a stub): the address
+                // must be there before the connect, or the probe window runs out on the lookup
+                int proxyPort = connectProxy.getPort();
+                if (proxyPort == CONNECT_PORT
+                        || (proxyPort >= EXTRA_CONNECT_BASE && proxyPort < EXTRA_CONNECT_BASE + STRATEGIES.length)) {
+                    ensureResolved(host);
+                }
                 raw.connect(connectProxy, 2000);
                 OutputStream out = raw.getOutputStream();
                 out.write(("CONNECT " + host + ":443 HTTP/1.1\r\nHost: " + host + ":443\r\n\r\n").getBytes("US-ASCII"));
