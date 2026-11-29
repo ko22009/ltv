@@ -484,37 +484,54 @@ fun titleCardGrid(context: Context, scale: Float, list: ItemList, columns: Int, 
 /**
  * Makes a header a part of the page that scrolls away with the cards. The grid must fill the whole page and the header
  * must lie over it (the page is a frame): the grid keeps the height of the header as a top padding, and the header is moved
- * up by the scroll, so at rest the first row stands right under it and nothing stays fixed at the top.
+ * up by the place of the first row, so at rest the first row stands right under it and nothing stays fixed at the top.
+ * When the first row leaves the screen, the list is scrolled further than the header and the header is hidden completely.
  */
 fun CardGridView.scrollHeaderAway(header: View) {
     val gridTop = paddingTop
+    // the header leaves the page completely: its bottom is taken in the page's coordinates, so a top padding of the page
+    // or of the header itself is included
+    var height = 0
+    fun hiddenDistance() = header.bottom.coerceAtLeast(height)
+    // the place of the first row is taken from its layout, not from a sum of the scroll steps: the list is also moved by a
+    // layout (a restored page, new cards, a new height of the header), and the sum then differs from the real place, so
+    // the header stayed half over the cards
+    fun follow() {
+        val manager = layoutManager
+        val first = manager?.findViewByPosition(0)
+        val offset = when {
+            childCount == 0 -> 0
+            // the first row is gone: the list is scrolled past it, and the header is hidden
+            first == null -> hiddenDistance()
+            // the decorated top is the outer edge of the cell: the raw top is already below the row's gap
+            else -> (paddingTop - (manager?.getDecoratedTop(first) ?: first.top)).coerceAtLeast(0)
+        }
+        header.translationY = -offset.coerceIn(0, hiddenDistance()).toFloat()
+    }
     // the header is measured before the first layout: changing the grid's padding after it moves the list and the cards
     // jump under the header
     header.measure(
         android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
         android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
     )
-    var height = header.measuredHeight
-    if (height < 0) height = 0
+    height = header.measuredHeight
     if (height > 0) setPadding(paddingLeft, gridTop + height, paddingRight, paddingBottom)
-    var scrolled = 0
     header.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
         val fresh = bottom - top
         if (fresh == height) return@addOnLayoutChangeListener
         height = fresh
-        scrolled = minOf(scrolled, height)
         // outside the layout pass: a requestLayout inside it would be dropped
         post {
             setPadding(paddingLeft, gridTop + height, paddingRight, paddingBottom)
-            header.translationY = -scrolled.toFloat()
+            follow()
         }
     }
     addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-        override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
-            scrolled += dy
-            header.translationY = -scrolled.coerceIn(0, height).toFloat()
-        }
+        override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) = follow()
     })
+    // a restored page or a changed content moves the list without a scroll event
+    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> follow() }
+    post { follow() }
 }
 
 /**
