@@ -94,19 +94,22 @@ class CatalogPageFragment : Fragment() {
     private var loadJob: Job? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        val page = LinearLayout(requireContext())
-        page.orientation = LinearLayout.VERTICAL
+        // the header is a part of the page: it lies over the grid and goes up with the scroll (CardGridView.scrollHeaderAway)
+        val page = FrameLayout(requireContext())
         // the same left edge as the rows of the other pages (to the right of the icon rail) and the top margin of the rows
         page.setPadding(px(92), px(21), px(48), px(16))
-        // the focused card grows past its cell: the page must not cut it
-        page.clipChildren = false
+        // the header is cut at the page's top edge while it scrolls away
+        page.clipChildren = true
         page.clipToPadding = false
+        // the name of the page, the buttons, the line of the chosen filters and the error with its button: the whole header
+        val top = LinearLayout(requireContext())
+        top.orientation = LinearLayout.VERTICAL
 
         // the name of the page, like the title row of the other pages, and the buttons of the list in the same line
         val header = LinearLayout(requireContext())
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = android.view.Gravity.CENTER_VERTICAL
-        page.addView(header)
+        top.addView(header)
         header.addView(TextView(requireContext()).apply {
             text = category.title
             setTextColor(android.graphics.Color.WHITE)
@@ -143,7 +146,7 @@ class CatalogPageFragment : Fragment() {
             setPadding(0, px(8), 0, 0)
             visibility = View.GONE
         }
-        page.addView(filtersText)
+        top.addView(filtersText)
 
         message = TextView(requireContext()).apply {
             setTextColor(TEXT_SECONDARY)
@@ -151,13 +154,13 @@ class CatalogPageFragment : Fragment() {
             setPadding(0, px(12), 0, 0)
             visibility = View.GONE
         }
-        page.addView(message)
+        top.addView(message)
         // shown under the error text when the first page could not be fetched even after the automatic tries
         retryChip = chipButton(requireContext(), scale, "Повторить").apply {
             visibility = View.GONE
             setOnClickListener { retryNow() }
         }
-        page.addView(retryChip, LinearLayout.LayoutParams(-2, px(CHIP_HEIGHT)).apply { topMargin = px(12) })
+        top.addView(retryChip, LinearLayout.LayoutParams(-2, px(CHIP_HEIGHT)).apply { topMargin = px(12) })
 
         cards.listener = object : ItemList.Listener() {
             override fun onCreate(holder: ItemList.Holder) {
@@ -212,7 +215,14 @@ class CatalogPageFragment : Fragment() {
             loading.visibility = View.GONE
             addView(loading, FrameLayout.LayoutParams(-1, -1))
         }
-        page.addView(body, titleGridParams(scale))
+        // the grid fills the whole page and its first row starts under the header; the header lies over it and goes up
+        // with the scroll, so nothing stays fixed at the top
+        page.addView(body, FrameLayout.LayoutParams(-1, -1).apply {
+            val side = (GRID_EDGE_SIDE * scale).toInt()
+            setMargins(-side, 0, -side, 0)
+        })
+        page.addView(top, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.TOP))
+        grid.scrollHeaderAway(top)
 
         // full screen width whatever the menu leaves: while the menu slides, the container changes its width every
         // frame and the grid would be laid out again each time (a jerk); a fixed width lets the page just slide

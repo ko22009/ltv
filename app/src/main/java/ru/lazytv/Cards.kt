@@ -482,6 +482,42 @@ fun titleCardGrid(context: Context, scale: Float, list: ItemList, columns: Int, 
 }
 
 /**
+ * Makes a header a part of the page that scrolls away with the cards. The grid must fill the whole page and the header
+ * must lie over it (the page is a frame): the grid keeps the height of the header as a top padding, and the header is moved
+ * up by the scroll, so at rest the first row stands right under it and nothing stays fixed at the top.
+ */
+fun CardGridView.scrollHeaderAway(header: View) {
+    val gridTop = paddingTop
+    // the header is measured before the first layout: changing the grid's padding after it moves the list and the cards
+    // jump under the header
+    header.measure(
+        android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+        android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+    )
+    var height = header.measuredHeight
+    if (height < 0) height = 0
+    if (height > 0) setPadding(paddingLeft, gridTop + height, paddingRight, paddingBottom)
+    var scrolled = 0
+    header.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+        val fresh = bottom - top
+        if (fresh == height) return@addOnLayoutChangeListener
+        height = fresh
+        scrolled = minOf(scrolled, height)
+        // outside the layout pass: a requestLayout inside it would be dropped
+        post {
+            setPadding(paddingLeft, gridTop + height, paddingRight, paddingBottom)
+            header.translationY = -scrolled.toFloat()
+        }
+    }
+    addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+        override fun onScrolled(recyclerView: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+            scrolled += dy
+            header.translationY = -scrolled.coerceIn(0, height).toFloat()
+        }
+    })
+}
+
+/**
  * Width of one cell of a TV card grid: the card (240 units) plus a gap equal to the vertical one between rows
  * (the card's top and bottom margins, 12 + 12 units, and the grid spacing, 6 units).
  */
