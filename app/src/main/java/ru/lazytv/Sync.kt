@@ -91,7 +91,9 @@ object Sync {
         if (!linked(context)) return "Не подключено. Закладки, история, поиск и настройки остаются на этом устройстве"
         val p = prefs(context)
         val at = p.getLong(LAST_AT, 0L)
+        // an older build stored the raw system text: it must not reach the screen in another language
         val failed = p.getString(FAILED_TEXT, null)
+            ?.let { line -> if (cyrillic(line)) line else "Google не ответил, попробуйте позже" }
         val when_ = if (at <= 0L) "Синхронизации ещё не было"
         else "Последняя синхронизация: " + SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(at))
         return if (failed != null) "Подключено. $when_. Не вышло: $failed" else "Подключено. $when_"
@@ -130,9 +132,28 @@ object Sync {
         val app = context.applicationContext
         canceled = false
         Thread {
-            val failure = runCatching { poll(app, onCode) }.exceptionOrNull()?.message
-            if (!canceled) main { onDone(failure) }
+            val reason = runCatching { poll(app, onCode) }.exceptionOrNull()?.let { failure(it) }
+            if (!canceled) main { onDone(reason) }
         }.start()
+    }
+
+    /** True when the text has Russian letters: a line written here for the person, not a system message. */
+    private fun cyrillic(text: String) = text.any { it in 'А'..'я' || it == 'ё' || it == 'Ё' }
+
+    /**
+     * A short calm line for the person; the raw text and stack of a system exception go to the log only. Messages
+     * thrown here are already Russian and name the step that failed, so they are kept as they are.
+     */
+    private fun failure(t: Throwable): String {
+        android.util.Log.w("LazyTV", "google request failed: ${t.javaClass.simpleName}", t)
+        val message = t.message.orEmpty().trim()
+        val own = (t is IllegalStateException || t is IllegalArgumentException) && cyrillic(message)
+        return when {
+            own -> message
+            Errors.isSsl(t) -> "Не сходятся дата и время на устройстве"
+            Errors.isNetwork(t) -> "Нет связи с Google, проверьте интернет"
+            else -> "Google не ответил, попробуйте позже"
+        }
     }
 
     /** Asks Google for a code, shows it and waits for the person to type it on a phone; stores the tokens on success. */
@@ -219,7 +240,7 @@ object Sync {
             return "Синхронизировано: закладки ${merged.favorites.size}, история ${merged.history.size}, поиск ${merged.search.size}"
         } catch (e: Throwable) {
             prefs(context).edit().putLong(FAILED_AT, System.currentTimeMillis())
-                .putString(FAILED_TEXT, e.message ?: "нет связи с Google").apply()
+                .putString(FAILED_TEXT, failure(e)).apply()
             throw e
         }
     }
