@@ -46,12 +46,13 @@ class PersonActivity : Activity() {
         val root = FrameLayout(this)
         root.background = calmBackground()
         barsLikeCalmBackground()
-        val page = LinearLayout(this)
-        page.orientation = LinearLayout.VERTICAL
+        val page = FrameLayout(this)
         // on TV the page has no top and bottom margins: the header keeps its own indent and the filmography goes to the edge
         if (isMobileUi()) page.setPadding(px(16), px(16), px(16), px(8)) else page.setPadding(px(64), 0, px(64), 0)
         // the focused card grows past the page padding at the sides: the page must not cut it there
         page.clipToPadding = false
+        // on TV the header is a part of the page: it lies over the grid and goes up with the scroll
+        page.clipChildren = true
 
         // the way back for a remote with no Back key or a mouse, same round button as on the other pages
         val back = backButton(this, scale) { finish() }
@@ -63,7 +64,25 @@ class PersonActivity : Activity() {
         if (!isMobileUi()) header.setPadding(0, px(36), 0, 0)
         header.addView(back, LinearLayout.LayoutParams(px(56), px(56)).apply { rightMargin = px(16) })
         header.addView(title)
-        page.addView(header)
+        // the top of the page: the header, the band with the photo and biography, the "Фильмография" heading. On TV it
+        // scrolls away with the grid; on the phone it is the whole page and the list takes the rest of it.
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        top.addView(header)
+        val body: FrameLayout? = if (isMobileUi()) null else FrameLayout(this).apply {
+            clipChildren = true
+            clipToPadding = true
+        }
+        if (body == null) {
+            page.addView(top, FrameLayout.LayoutParams(-1, -1))
+        } else {
+            val side = (GRID_EDGE_SIDE * scale).toInt()
+            page.addView(body, FrameLayout.LayoutParams(-1, -1).apply { setMargins(-side, 0, -side, 0) })
+            page.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        }
 
         val loading = LoadingView(this, scale, "Загружаем страницу…")
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
@@ -85,7 +104,7 @@ class PersonActivity : Activity() {
                 loading.visibility = View.GONE
                 result.onSuccess { person ->
                     title.text = person.name
-                    page.addView(info(person), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(16) })
+                    top.addView(info(person), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(16) })
                     // from the cards the focus search skips a button that sits off their column: Up goes to it by hand
                     val reach: View = readMore ?: back
                     if (person.credits.isEmpty()) {
@@ -94,7 +113,7 @@ class PersonActivity : Activity() {
                         return@onSuccess
                     }
                     // the heading looks like «В ролях» on the title card
-                    page.addView(label("Фильмография", 22f, bold = true).apply { setPadding(0, px(16), 0, px(4)) })
+                    top.addView(label("Фильмография", 22f, bold = true).apply { setPadding(0, px(16), 0, px(4)) })
                     if (isMobileUi()) {
                         // the same cards as the films page of the phone (rating on the poster), not the TV cards
                         val list = androidx.recyclerview.widget.RecyclerView(this).apply {
@@ -105,14 +124,15 @@ class PersonActivity : Activity() {
                                 startActivity(Intent(this@PersonActivity, DetailsActivity::class.java).putExtras(title.toExtras()))
                             }.also { it.setItems(person.credits.map { c -> c.title }) }
                         }
-                        page.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+                        top.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
                         return@onSuccess
                     }
-                    val grid = titleCardGrid(this, scale, cards, columns)
-                    // no reserved strip under the last row on TV: the cards reach the page's bottom edge (the glow is cut
-                    // by the screen)
-                    grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, 0)
-                    page.addView(grid, titleGridParams(scale))
+                    // no reserved strip under the last row: the cards reach the page's bottom edge (the glow is cut by
+                    // the screen); the top of the page goes up with the scroll of the grid
+                    val grid = titleCardGrid(this, scale, cards, columns, bottom = 0)
+                    val holder = body ?: return@onSuccess
+                    holder.addView(grid, FrameLayout.LayoutParams(-1, -1))
+                    grid.scrollHeaderAway(top)
                     cards.addAll(0, person.credits.map { it.title })
                     back.nextFocusDownId = (readMore ?: grid).id
                     grid.keyIntercept = { e ->
@@ -130,7 +150,7 @@ class PersonActivity : Activity() {
                         grid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
                     }
                 }.onFailure { err ->
-                    page.addView(label(Errors.explain(err), 16f, TEXT_SECONDARY).apply {
+                    top.addView(label(Errors.explain(err), 16f, TEXT_SECONDARY).apply {
                         setPadding(0, px(12), 0, 0)
                     })
                     val action = Errors.actionOf(err)
@@ -141,7 +161,7 @@ class PersonActivity : Activity() {
                             setOnClickListener { action.run(this@PersonActivity) }
                         }
                         back.nextFocusDownId = fix.id
-                        page.addView(fix, LinearLayout.LayoutParams(-2, px(CHIP_HEIGHT)).apply { topMargin = px(12) })
+                        top.addView(fix, LinearLayout.LayoutParams(-2, px(CHIP_HEIGHT)).apply { topMargin = px(12) })
                         fix.requestFocus()
                     } else back.requestFocus()
                 }

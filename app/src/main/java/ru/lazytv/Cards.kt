@@ -518,9 +518,12 @@ fun CardGridView.scrollHeaderAway(header: View) {
         header.translationY = -offset.coerceIn(0, hiddenDistance()).toFloat()
     }
     // the header is measured before the first layout: changing the grid's padding after it moves the list and the cards
-    // jump under the header
+    // jump under the header. A page that is already laid out gives the width, so wrapped text is measured at its height.
+    val page = header.parent as? android.view.ViewGroup
+    val width = if (page != null && page.width > 0) page.width - page.paddingLeft - page.paddingRight else 0
     header.measure(
-        android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+        if (width > 0) android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY)
+        else android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
         android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
     )
     height = header.measuredHeight
