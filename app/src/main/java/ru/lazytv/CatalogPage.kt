@@ -202,7 +202,9 @@ class CatalogPageFragment : Fragment() {
         }
 
         val body = FrameLayout(requireContext()).apply {
-            clipChildren = true
+            // the focused card of the last row or column grows past the grid: the body must not cut its shadow and its
+            // plates, the page's padding round the grid is the room for that growth
+            clipChildren = false
             clipToPadding = true
             addView(grid, FrameLayout.LayoutParams(-1, -1))
             // one spinner over the whole page until the first cards come

@@ -289,6 +289,12 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (gainFocus) { onFocused?.invoke(); applyMarks() }
         dim(if (gainFocus) focusAlpha() else restAlpha(), true)
+        // the plates of the poster keep their own size while the card grows: a magnified rating or "В КИНО" blurs and reads
+        // as a different detail, so they are scaled back by the same amount and only move with the card
+        val keep = if (gainFocus) 1f / FOCUS_ZOOM else 1f
+        for (part in listOf<View>(rating, fav, cinema)) {
+            part.animate().scaleX(keep).scaleY(keep).setDuration(150).start()
+        }
     }
 
     private var shown: Title? = null

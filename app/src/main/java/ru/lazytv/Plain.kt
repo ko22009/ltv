@@ -136,6 +136,10 @@ class ItemList(private val selector: ClassPresenterSelector) : RecyclerView.Adap
  * [onSelected] tells which position took the focus, [keyIntercept] sees the keys first (a page leads the arrows out of the grid by hand).
  */
 open class CardGridView(context: Context, private val columns: Int, private val gap: Int, private val hGap: Int = gap) : RecyclerView(context) {
+    private companion object {
+        /** A part of the next row smaller than this is hidden; a bigger one reads as a hint that there is more to scroll. */
+        const val MAX_PEEK = 24
+    }
     var onSelected: ((Int) -> Unit)? = null
     var keyIntercept: ((KeyEvent) -> Boolean)? = null
 
@@ -164,9 +168,19 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         itemAnimator = null
         isFocusable = true
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
+        // the focused card grows past its cell: the grid itself must not cut it, the padding round the cards is the room
+        // for that growth (otherwise the rating plate of the last card of a row is cut on the right)
+        clipChildren = false
         // a whole row of cards keeps its views when it leaves the screen: the next row is then re-bound in a few
         // milliseconds instead of being built again, and the move to it is not delayed by that build
         setItemViewCacheSize(columns * 3)
+        addOnScrollListener(object : OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState != SCROLL_STATE_IDLE || peekPosted) return
+                peekPosted = true
+                post { peekPosted = false; hideNextRowPeek() }
+            }
+        })
         addItemDecoration(object : ItemDecoration() {
             override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: State) {
                 outRect.set(hGap / 2, gap / 2, hGap / 2, gap / 2)
@@ -180,7 +194,20 @@ open class CardGridView(context: Context, private val columns: Int, private val 
      */
     override fun smoothScrollBy(dx: Int, dy: Int) = smoothScrollBy(dx, dy, SCROLL_CURVE, 180)
 
+    /**
+     * A strip of the next row peeking under the last one reads as a line across the screen: when only a small part of it
+     * is visible, the grid is moved down by exactly that part (a few pixels, not seen as a move of its own), so the next
+     * row starts outside the page.
+     */
+    private fun hideNextRowPeek() {
+        if (childCount == 0) return
+        val last = getChildAt(childCount - 1) ?: return
+        val peek = height - paddingBottom - last.top
+        if (peek in 1..MAX_PEEK) scrollBy(0, -peek)
+    }
+
     private var warmPosted = false
+    private var peekPosted = false
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
