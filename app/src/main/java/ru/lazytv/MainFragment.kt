@@ -54,7 +54,9 @@ val SETTINGS_SECTIONS = listOf(
 object OpenSettings
 
 class MainFragment : Fragment() {
-    private val CONTENT_CONTAINER_ID = View.generateViewId()
+    // a constant id: after the activity is built again (TV wake-up, a change of the screen mode) the pages restored by
+    // the fragment manager look their container up by this id; a fresh random one left them without a view
+    private val CONTENT_CONTAINER_ID = R.id.page_container
 
     private var shown = ""
     private var watchedMarks = ""
@@ -90,6 +92,8 @@ class MainFragment : Fragment() {
         if (arguments?.getBoolean(RESTORE, false) == true) {
             pageToRestore = LastScreen.page(requireContext())
         }
+        // after the activity is built again the restored pages are shown, so the menu must name the same page
+        currentPage = savedInstanceState?.getString(PAGE).orEmpty()
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -152,7 +156,10 @@ class MainFragment : Fragment() {
         buildNavRail()
 
         // a page saved by an older version (the removed overview) is not in the menu: start from the home page
-        val initialPage = pageToRestore.takeIf { saved -> navItems.any { it.name == saved } } ?: homePage()
+        val restored = currentPage
+        val initialPage = pageToRestore.takeIf { saved -> navItems.any { it.name == saved } }
+            ?: restored.takeIf { saved -> navItems.any { it.name == saved } }
+            ?: homePage()
         pageToRestore = ""
         openPage(initialPage, requestContentFocus = true)
 
@@ -494,6 +501,13 @@ class MainFragment : Fragment() {
         }.start()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // the page is kept with the rest of the screen: after a wake-up or a screen mode change the menu and the
+        // content must name the same page
+        outState.putString(PAGE, currentPage)
+    }
+
     override fun onDestroyView() {
         clockDialog?.dismiss()
         clockDialog = null
@@ -527,6 +541,7 @@ class MainFragment : Fragment() {
 
     companion object {
         const val RESTORE = "restore"
+        private const val PAGE = "page"
     }
 }
 
