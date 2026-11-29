@@ -164,6 +164,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         itemAnimator = null
         isFocusable = true
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
+        // a whole row of cards keeps its views when it leaves the screen: the next row is then re-bound in a few
+        // milliseconds instead of being built again, and the move to it is not delayed by that build
+        setItemViewCacheSize(columns * 3)
         addItemDecoration(object : ItemDecoration() {
             override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: State) {
                 outRect.set(hGap / 2, gap / 2, hGap / 2, gap / 2)
@@ -172,10 +175,40 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     }
 
     /**
-     * The move to the focused card. The stock curve (quintic, about 400 ms for one row) covers nine tenths of the way in the
-     * first third of the time and creeps the rest: on a TV it reads as a scroll and then a second small one.
+     * The move to the focused card: a short smooth move with the card's own growth under the focus. The row that is about
+     * to come into view is prepared in advance (see [warmRow]): building cards during the move stalls it on a set-top box.
      */
-    override fun smoothScrollBy(dx: Int, dy: Int) = smoothScrollBy(dx, dy, SCROLL_CURVE, 200)
+    override fun smoothScrollBy(dx: Int, dy: Int) = smoothScrollBy(dx, dy, SCROLL_CURVE, 180)
+
+    private var warmPosted = false
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (warmPosted) return
+        warmPosted = true
+        post {
+            warmPosted = false
+            if (scrollState == SCROLL_STATE_IDLE) warmRow()
+        }
+    }
+
+    /**
+     * A row of cards is made while the grid stands still: building a card takes about 60 ms on a set-top box, and five of
+     * them made in the middle of a move stall its animation for a third of a second. The made views wait in the pool and
+     * are only bound when the next row comes.
+     */
+    private fun warmRow() {
+        val a = adapter ?: return
+        val count = a.itemCount
+        if (count == 0) return
+        val pool = recycledViewPool
+        for (type in (maxOf(0, count - columns) until count).map { a.getItemViewType(it) }.distinct()) {
+            val short = columns - pool.getRecycledViewCount(type)
+            if (short <= 0) continue
+            pool.setMaxRecycledViews(type, columns * 3)
+            repeat(short) { pool.putRecycledView(a.createViewHolder(this, type)) }
+        }
+    }
 
     override fun requestChildFocus(child: View, focused: View?) {
         super.requestChildFocus(child, focused)
