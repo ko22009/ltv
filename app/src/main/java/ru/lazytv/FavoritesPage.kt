@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
+import kotlin.math.roundToInt
 
 /**
  * The bookmarks page of the TV: plain views in a scroll view, no Leanback rows. A Leanback list scrolls its rows
@@ -157,8 +158,9 @@ class FavoritesPageFragment : Fragment() {
             return
         }
 
-        // the same pitch as the grid of the catalog: five columns over the width of the page
-        val pitch = tvGridPitch(scale)
+        // the same spread as the grid of the catalog: five columns over the full page, the last card on the right edge
+        val gridWidth = scroll.width - pad - (48 * scale).toInt()
+        val pitch = ((gridWidth - tvCardWidth(scale)).toFloat() / 4).roundToInt()
         // the remote has no obvious "remove": the same rule as on the phone, where the holding is written on the block
         content.addView(TextView(ctx).apply {
             text = "Удерживайте OK, чтобы убрать из списка"

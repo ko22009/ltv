@@ -714,7 +714,7 @@ class SettingsPageFragment : Fragment() {
                 }
             }
         }
-        // the same gap as between the cards of the other grids (tvGridPitch): the cards' top and bottom margins and the spacing
+        // the same gap as between the cards of the other grids: the cards' top and bottom margins and the spacing
         val gap = ((24f * CARD_SCALE + 6f) * scale).toInt()
         // the same side room as the other grids keep round their cards (Cards.kt)
         val side = (GRID_EDGE_SIDE * scale).toInt()

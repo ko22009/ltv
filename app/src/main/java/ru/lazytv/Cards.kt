@@ -417,15 +417,6 @@ fun titleCardGrid(
     // [titleCards] false: tiles of another kind (settings) size their own cells
     val tv = !context.isMobileUi() && titleCards
     return object : CardGridView(context, columns, spacing, if (tv) 0 else spacing) {
-        // TV: the cards have a fixed width, so the grid is only as wide as its cells (card plus its small gap); a wider grid
-        // would stretch the cells and leave big horizontal gaps between the cards
-        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-            if (!tv) return super.onMeasure(widthSpec, heightSpec)
-            val wanted = columns * tvGridPitch(scale) + paddingLeft + paddingRight
-            val w = minOf(android.view.View.MeasureSpec.getSize(widthSpec), wanted)
-            super.onMeasure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY), heightSpec)
-        }
-
         private var downX = 0f
         private var downY = 0f
         private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
@@ -480,6 +471,21 @@ fun titleCardGrid(
         clipToPadding = false
         clipChildren = false
         adapter = list
+        // TV: the columns spread over the whole page instead of packing to the left. The cells of GridLayoutManager are
+        // equal, so each card is moved right inside its cell to the place of an even row: the first card stays on the left
+        // edge, the last one ends on the right edge, and the gaps between the cards are equal.
+        if (tv && columns > 1) addItemDecoration(object : androidx.recyclerview.widget.RecyclerView.ItemDecoration() {
+            override fun getItemOffsets(
+                outRect: android.graphics.Rect, view: View, parent: androidx.recyclerview.widget.RecyclerView,
+                state: androidx.recyclerview.widget.RecyclerView.State,
+            ) {
+                val width = parent.width - parent.paddingLeft - parent.paddingRight
+                val column = parent.getChildAdapterPosition(view) % columns
+                if (width <= 0 || column <= 0) return
+                val left = tvCardLeft(width, columns, column, scale)
+                outRect.left = (left - tvCellStart(width, columns, column)).coerceAtLeast(0)
+            }
+        })
         addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: androidx.recyclerview.widget.RecyclerView, newState: Int) {
                 if (newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE) {
@@ -548,10 +554,38 @@ fun CardGridView.scrollHeaderAway(header: View) {
 }
 
 /**
- * Width of one cell of a TV card grid: the card (240 units) plus a gap equal to the vertical one between rows
- * (the card's top and bottom margins, 12 + 12 units, and the grid spacing, 6 units).
+ * Width of one TV card (240 units) at the card scale used by the catalogue grids; the same in every grid and row.
  */
-fun tvGridPitch(scale: Float) = (240f * scale * CARD_SCALE + (24f * CARD_SCALE + 6f) * scale).toInt()
+fun tvCardWidth(scale: Float) = (240f * scale * CARD_SCALE).toInt()
+
+/**
+ * Left edge of the [column] card of a TV row spread over [width]: the first card starts at 0, the last one ends at
+ * [width], the gaps between the cards are equal. The row is a grid of [columns] equal cells, so this is how far the card
+ * is moved right inside its cell; the card itself keeps [tvCardWidth].
+ */
+fun tvCardLeft(width: Int, columns: Int, column: Int, scale: Float): Int =
+    ((column.toLong() * (width - tvCardWidth(scale)) + (columns - 1) / 2) / (columns - 1)).toInt()
+
+/**
+ * Left edge of the [column] equal cell of a row [width] wide, counted the same way GridLayoutManager counts its spans
+ * (the spare pixels go to the first cells): the card is moved right inside its cell by the difference with [tvCardLeft].
+ */
+private fun tvCellStart(width: Int, columns: Int, column: Int): Int {
+    val per = width / columns
+    val rest = width % columns
+    var start = 0
+    var extra = 0
+    for (i in 1..column) {
+        var size = per
+        extra += rest
+        if (extra > 0 && columns - extra < rest) {
+            size++
+            extra -= columns
+        }
+        start += size
+    }
+    return start
+}
 
 /** Layout of [titleCardGrid] in a vertical page: the side room and the top gap go outside the page's padding, the cards stay on its edge. */
 fun titleGridParams(scale: Float) = LinearLayout.LayoutParams(-1, 0, 1f).apply {

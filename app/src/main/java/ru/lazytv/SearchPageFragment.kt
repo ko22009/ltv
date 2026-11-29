@@ -124,12 +124,7 @@ class SearchPageFragment : Fragment() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        // the bar ends where the last card of a row ends: the free part of a grid cell (cell minus the card) is cut off on the right
-        // (the grid gives each column a whole-pixel width after the gaps of item spacing; the cards sit at the left of the columns)
-        val gridWidth = resources.displayMetrics.widthPixels - px(92) - px(48)
-        val pitch = (gridWidth - (COLUMNS - 1) * px(6)) / COLUMNS + px(6)
-        val barCut = (gridWidth - (COLUMNS - 1) * pitch - (240 * CARD_SCALE * scale).toInt()).coerceAtLeast(0)
-
+        // the search bar and the history share the whole page width: the cards below spread over the same width
         // history
         historyBlock = LinearLayout(requireContext())
         historyBlock.orientation = LinearLayout.VERTICAL
@@ -167,15 +162,14 @@ class SearchPageFragment : Fragment() {
         historyScroll.isHorizontalScrollBarEnabled = false
         historyScroll.addView(history, FrameLayout.LayoutParams(-2, px(CHIP_HEIGHT)))
         historyBlock.addView(historyScroll, LinearLayout.LayoutParams(-1, -2))
-        // the bar and the history share one column of the width of the cards' row: both are cut at the last card,
-        // otherwise the phrases run past it into the free part of the grid cell
+        // the bar and the history use the whole page width, the same edges as the cards below
         val top = LinearLayout(requireContext())
         top.orientation = LinearLayout.VERTICAL
         // the top indent of the page is kept here: the page itself has no top margin any more
         top.setPadding(0, px(24), 0, 0)
         top.addView(searchBar, LinearLayout.LayoutParams(-1, -2))
         top.addView(historyBlock)
-        page.addView(top, LinearLayout.LayoutParams(-1, -2).apply { rightMargin = barCut })
+        page.addView(top, LinearLayout.LayoutParams(-1, -2))
 
         recentHeader = LinearLayout(requireContext())
         recentHeader.gravity = Gravity.CENTER_VERTICAL
