@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
@@ -92,8 +93,13 @@ class GalleryActivity : Activity() {
         }
         counterView = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f * scale)
-            setTextColor(TEXT_MUTED)
-            setPadding(0, dp(4), 0, 0)
+            // the counter stands on the picture: a dark plate keeps it readable over a light backdrop
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = GradientDrawable().apply {
+                setColor(OVERLAY_LIGHT)
+                cornerRadius = dp(TITLE_CARD_RADIUS.toInt()).toFloat()
+            }
         }
         titleBox.addView(titleView)
         titleBox.addView(counterView)
