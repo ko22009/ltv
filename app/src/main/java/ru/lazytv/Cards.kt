@@ -301,13 +301,11 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         }
     }
 
-    // the focused card is marked with the accent frame and lifted by its shadow instead of growing, see dispatchDraw
+    // the focused card is marked with the accent frame and the glow round it (drawn by the grid), see dispatchDraw
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (gainFocus) { onFocused?.invoke(); applyMarks() }
         dim(if (gainFocus) focusAlpha() else restAlpha(), true)
-        // the shadow of the focused card falls on its neighbours: the grid keeps the room for it (clipChildren is off there)
-        animate().translationZ(if (gainFocus) px(SHADOW_LIFT).toFloat() else 0f).setDuration(120).start()
         invalidate()
     }
 
@@ -329,8 +327,6 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
     }
 
     fun bind(title: Title) {
-        // a recycled card must not come back lifted by the shadow of a card that had the focus before
-        translationZ = 0f
         if (shownId != title.id) {
             cancelPoster()
             poster.setImageDrawable(null)
@@ -392,8 +388,6 @@ fun formatRuntime(minutes: Int): String = when {
  * cuts what goes past it. The card does not grow any more, so the room is only what the frame and the glow need.
  */
 internal const val GRID_EDGE_SIDE = 12
-/** How high the focused card is lifted: its shadow falls on the neighbours, the room round the grid holds it. */
-private const val SHADOW_LIFT = 10f
 /** The grid's top padding: room for the glow of the focused card of the first row. */
 private const val GRID_EDGE_TOP = 10
 /** The grid's bottom padding: room for the glow of the focused card of the last visible row. */
