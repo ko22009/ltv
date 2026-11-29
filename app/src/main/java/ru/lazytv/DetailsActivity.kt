@@ -387,12 +387,6 @@ class DetailsActivity : Activity() {
                 setPadding(dp(8), dp(8), dp(8), dp(8))
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(OVERLAY_LIGHT) }
             }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.END or Gravity.TOP).apply { topMargin = dp(8); rightMargin = dp(8) })
-            // the same label as on the cards: the film is in the cinemas now or comes soon
-            val mark = Cinema.caption(currentTitle.id, currentTitle.tv)
-            if (mark != null) {
-                addView(Cinema.label(this@DetailsActivity) { dp(it.toInt()) }.apply { text = mark; visibility = android.view.View.VISIBLE },
-                    FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.TOP).apply { topMargin = dp(8); leftMargin = dp(8) })
-            }
         }
         // on the TV the poster lies over the banner; on a phone it stands in the main block, left of the title
         if (!mobile) root.addView(posterBox, FrameLayout.LayoutParams(dp(170), dp(256)).apply { leftMargin = dp(176); topMargin = dp(228) })

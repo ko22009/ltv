@@ -266,6 +266,22 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         clipToOutline = true
     }
 
+    // the focused card is marked with an accent frame, it does not grow: growing made the text blurry and pushed the rows
+    private val framePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = px(2f).toFloat()
+        color = cursorFill(context)
+    }
+
+    /** The frame goes over the poster and the plate, so it reads as one mark of the focused card (docs/design-system.md). */
+    override fun dispatchDraw(canvas: android.graphics.Canvas) {
+        super.dispatchDraw(canvas)
+        if (!isFocused) return
+        val inset = framePaint.strokeWidth / 2f
+        val radius = px(TITLE_CARD_RADIUS).toFloat()
+        canvas.drawRoundRect(inset, inset, width - inset, height - inset, radius, radius, framePaint)
+    }
+
     private var watched = false
 
     /** Called when the card gets the focus; the list uses it to warm up the card screen of this title. */
@@ -273,7 +289,7 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
 
     private fun restAlpha() = if (watched) 0.3f else 1f
 
-    // a watched card is just as dim under the cursor as at rest: the zoom is what shows the focus
+    // a watched card is just as dim under the cursor as at rest: the accent frame is what shows the focus
     private fun focusAlpha() = restAlpha()
 
     // the poster and the text plate are dimmed, the card itself and the tick badge are not
@@ -283,18 +299,12 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         }
     }
 
-    // the focused card grows instead of wearing a frame; a watched one stays as dim as at rest,
-    // and the growth alone tells where the cursor is
+    // the focused card is marked with the accent frame instead of growing, see dispatchDraw
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (gainFocus) { onFocused?.invoke(); applyMarks() }
         dim(if (gainFocus) focusAlpha() else restAlpha(), true)
-        // the plates of the poster keep their own size while the card grows: a magnified rating or "В КИНО" blurs and reads
-        // as a different detail, so they are scaled back by the same amount and only move with the card
-        val keep = if (gainFocus) 1f / FOCUS_ZOOM else 1f
-        for (part in listOf<View>(rating, fav, cinema)) {
-            part.animate().scaleX(keep).scaleY(keep).setDuration(150).start()
-        }
+        invalidate()
     }
 
     private var shown: Title? = null
@@ -391,8 +401,7 @@ private const val GRID_TOP_GAP = 2
  * the page's edge is.
  */
 fun titleCardGrid(context: Context, scale: Float, list: ItemList, columns: Int, spacing: Int = (6 * scale).toInt(), titleCards: Boolean = true): CardGridView {
-    // a touch screen has no cursor: no zoomed "active" card
-    list.zoom = !context.isMobileUi()
+    // a touch screen has no cursor: the page keeps its plain list of tiles
     val side = (GRID_EDGE_SIDE * scale).toInt()
     // a vertical grid must not slide sideways under a mouse or a finger: the horizontal part of a drag is dropped
     // [titleCards] false: tiles of another kind (settings) size their own cells

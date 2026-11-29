@@ -36,18 +36,8 @@ class ClassPresenterSelector {
         map[item.javaClass] ?: map.entries.first { it.key.isAssignableFrom(item.javaClass) }.value
 }
 
-/** How much the card under the cursor grows, the same for the grids and the pages of cards. */
-const val FOCUS_ZOOM = 1.14f
-
+/** The curve of the move to the focused card (see CardGridView.smoothScrollBy). */
 private val SCROLL_CURVE = android.view.animation.DecelerateInterpolator()
-
-/** The card or tile under the cursor grows and comes over its neighbours: the only focus mark of the cards. */
-fun zoomOnFocus(view: View) {
-    view.setOnFocusChangeListener { v, focused ->
-        val to = if (focused) FOCUS_ZOOM else 1f
-        v.animate().scaleX(to).scaleY(to).translationZ(if (focused) 8f else 0f).setDuration(150).start()
-    }
-}
 
 /** The items of a list or a grid, shown by the presenters; the methods are the ones the pages used. */
 class ItemList(private val selector: ClassPresenterSelector) : RecyclerView.Adapter<ItemList.Holder>() {
@@ -65,8 +55,6 @@ class ItemList(private val selector: ClassPresenterSelector) : RecyclerView.Adap
     }
 
     var listener: Listener? = null
-    /** Cards grow under the focus on a TV (a touch screen has no cursor). */
-    var zoom = false
 
     private val items = mutableListOf<Any>()
 
@@ -109,7 +97,6 @@ class ItemList(private val selector: ClassPresenterSelector) : RecyclerView.Adap
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val presenter = selector.presenters[viewType]
         val holder = Holder(presenter.onCreateViewHolder(parent), presenter)
-        if (zoom) zoomOnFocus(holder.itemView)
         listener?.onCreate(holder)
         return holder
     }

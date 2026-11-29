@@ -95,15 +95,16 @@ class FavoritesPageFragment : Fragment() {
     /** The card or tile that held the focus last: "right" from the menu returns to it, the scroll stays as it was (as in the catalog). */
     private var lastFocus: View? = null
 
-    /** A card or tile grows under the focus, as the cards of the catalog do. */
-    private fun zoomOnFocus(view: View, onFocused: (() -> Unit)? = null) {
+    /**
+     * The focus of a card or a tile on this page: the card wears the accent frame and the tile turns accent by itself, so
+     * only the last focused view is remembered here (it takes the focus back from the menu).
+     */
+    private fun onFocusMark(view: View, onFocused: (() -> Unit)? = null) {
         view.setOnFocusChangeListener { v, focused ->
             if (focused) {
                 lastFocus = v
                 onFocused?.invoke()
             }
-            v.animate().scaleX(if (focused) 1.1f else 1f).scaleY(if (focused) 1.1f else 1f)
-                .translationZ(if (focused) 8f else 0f).setDuration(150).start()
         }
     }
 
@@ -378,9 +379,9 @@ class FavoritesPageFragment : Fragment() {
                 }
                 val lp = FrameLayout.LayoutParams(own?.width ?: -2, own?.height ?: -2)
                 (own as? ViewGroup.MarginLayoutParams)?.let { lp.topMargin = it.topMargin; lp.bottomMargin = it.bottomMargin }
-                zoomOnFocus(view) {
-                    // one smooth move: the card with room for its zoom, and for the first row of a block its heading too (the first
-                    // block: the page title); a page that already shows all this is not moved
+                onFocusMark(view) {
+                    // the card itself and the first row of a block bring its heading too (the first block: the page title);
+                    // a page that already shows all this is not moved
                     val box = android.graphics.Rect()
                     view.getDrawingRect(box)
                     scroll.offsetDescendantRectToMyCoords(view, box)
