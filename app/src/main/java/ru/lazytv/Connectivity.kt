@@ -30,8 +30,12 @@ object Connectivity {
     private val main = Handler(Looper.getMainLooper())
     private val networks = HashSet<Network>()
     private val listeners = mutableListOf<(Boolean) -> Unit>()
+    private lateinit var app: Application
+    /** The last wake-up check; a screen on and off again must not throw away the decided ways to the sites. */
+    @Volatile private var lastRefresh = 0L
 
     fun init(app: Application) {
+        this.app = app
         val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         online = manager.allNetworks.any { hasInternet(manager, it) }
         val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
@@ -46,16 +50,45 @@ object Connectivity {
     private fun hasInternet(manager: ConnectivityManager, network: Network) =
         manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 
+    /**
+     * Back from sleep: the box may have lost and regained its network while nothing of the app ran, and the way to the
+     * sites decided before the sleep (direct, the bypass, the proxy) may be dead now. The state is read again and the
+     * next request decides the way anew; nothing is pinged here, the network of a woken box is not up at once.
+     * A screen that just went on and off again is not a wake-up: the check runs at most once in two minutes, so a phone
+     * does not lose the decided ways every time it is unlocked.
+     */
+    fun refresh() {
+        val now = System.currentTimeMillis()
+        if (now - lastRefresh < REFRESH_MIN_MS) return
+        lastRefresh = now
+        val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val current = manager.allNetworks.filter { hasInternet(manager, it) }
+        main.post {
+            networks.clear()
+            networks.addAll(current)
+            // only the return of the network is taken: a box that has just woken often has no network for the first
+            // seconds, and a false here would put the offline plate over a screen that is fine
+            publish(current.isNotEmpty(), allowOffline = false)
+            // the first request of the woken app must look at the network, not wait out the 15 s limit of the old screen
+            lastCheck = 0L
+        }
+        runCatching { com.lmd.dpi.DpiBypass.clearCache() }
+    }
+
+    /** Applies the new state on the main thread; a wake-up is not allowed to announce the loss of the network at once. */
+    private fun publish(now: Boolean, allowOffline: Boolean = true) {
+        if (now == online) return
+        if (!now && !allowOffline) return
+        online = now
+        // a new network starts with a clean slate: the old failures say nothing about it
+        if (now) { failStreak = 0; if (!reachable) { reachable = true; reachListeners.toList().forEach { it(true) } } }
+        listeners.toList().forEach { it(now) }
+    }
+
     private fun change(edit: () -> Unit) {
         main.post {
             edit()
-            val now = networks.isNotEmpty()
-            if (now != online) {
-                online = now
-                // a new network starts with a clean slate: the old failures say nothing about it
-                if (now) { failStreak = 0; if (!reachable) { reachable = true; reachListeners.toList().forEach { it(true) } } }
-                listeners.toList().forEach { it(now) }
-            }
+            publish(networks.isNotEmpty())
         }
     }
 
@@ -151,6 +184,7 @@ object Connectivity {
     }
 
     private const val FAILS_TO_WARN = 3
+    private const val REFRESH_MIN_MS = 2 * 60 * 1000L
 
     fun listenReach(listener: (Boolean) -> Unit) { reachListeners.add(listener) }
 

@@ -30,6 +30,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 
+/** A stream that neither fails nor starts must not hold the screen: then the next source is tried (see the watchdog). */
+private const val STREAM_TIMEOUT_MS = 15_000L
+/** How many times the same stream is tried again after a network error before the other sources are taken. */
+private const val MAX_STREAM_RETRIES = 3
+
 /** Opens a stream in the player chosen in the settings: the built-in ExoPlayer (default) or the system's choice. */
 fun openPlayer(
     activity: Activity, url: String, name: String, meta: String = "",
@@ -76,6 +81,12 @@ class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
     private var resumeWhenOnline = false
     private var everReady = false
+    /** Attempts on the same stream: a route that has just woken up fails at once and must not burn the other sources. */
+    private var streamRetries = 0
+    private var retryPosition = 0L
+    private var retrying = false
+    /** When the stream last became ready: only a long steady play refills the retry budget, not a flapping network. */
+    private var readySince = 0L
     private lateinit var waitingDots: View
     private var bufferEmpty = false
     private var offlineNoticeShown = false
@@ -97,7 +108,7 @@ class PlayerActivity : Activity() {
         if (!::waitingDots.isInitialized) return
         // buffering with more than ~1.5 s already loaded ahead is not "buffer ran out" (the player can report it while it loads on)
         val runOut = bufferEmpty && (player?.let { it.bufferedPosition - it.currentPosition < 1500 } ?: true)
-        val show = runOut || resumeWhenOnline
+        val show = runOut || resumeWhenOnline || retrying
         // the notice comes when nothing plays (the buffer has run out, or the stream has not started yet) and there is no network:
         // once per stall, also when the network drops while the dots are already there
         if (show && !Connectivity.online && !offlineNoticeShown && !isFinishing) {
@@ -112,11 +123,47 @@ class PlayerActivity : Activity() {
     private val onlineListener: (Boolean) -> Unit = { online ->
         if (online && resumeWhenOnline && !isFinishing) {
             resumeWhenOnline = false
-            player?.let { it.prepare(); it.play() }
+            retrying = false
+            // the network is back: no separate repeat of the old error may fire on top of this one
+            handler.removeCallbacks(retryStream)
+            player?.let { it.seekTo(retryPosition); it.prepare(); it.play() }
+            handler.removeCallbacks(startWatchdog)
+            handler.postDelayed(startWatchdog, STREAM_TIMEOUT_MS)
         }
         showWaiting()
     }
     private val handler = Handler(Looper.getMainLooper())
+
+    /** The same stream again after a network error: the position is kept and the watchdog of a silent stream starts over. */
+    private val retryStream = Runnable {
+        if (releasing || isFinishing) return@Runnable
+        val exo = player ?: return@Runnable
+        if (!Connectivity.online) {
+            resumeWhenOnline = true
+            retrying = false
+            showWaiting()
+            return@Runnable
+        }
+        retrying = true
+        showWaiting()
+        handler.removeCallbacks(startWatchdog)
+        handler.postDelayed(startWatchdog, STREAM_TIMEOUT_MS)
+        exo.seekTo(retryPosition)
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    /** A stream that has not started in 15 s is given up; with no network at all the player waits for it instead. */
+    private val startWatchdog = Runnable {
+        if (releasing || isFinishing) return@Runnable
+        if (!Connectivity.online) {
+            resumeWhenOnline = true
+            retrying = false
+            showWaiting()
+            return@Runnable
+        }
+        if (!everReady) PlaybackFallback.next(this, tmdbId)
+    }
     private lateinit var url: String
     private lateinit var view: PlayerView
     private lateinit var bufferSpinner: View
@@ -326,10 +373,25 @@ class PlayerActivity : Activity() {
                 if (releasing || isFinishing) return
                 // the connection dropped: no error dialog, the playback goes on from the same place when the network is back
                 if (!Connectivity.online) {
+                    retryPosition = player?.currentPosition?.coerceAtLeast(0L) ?: retryPosition
                     resumeWhenOnline = true
+                    retrying = false
                     showWaiting()
                     return
                 }
+                // a route that has just woken up fails at once (DNS, the bypass, the sleeping network): the same stream is
+                // tried again for a few seconds, the other sources are not burnt one after another
+                if (isTransientNetworkError(error) && streamRetries < MAX_STREAM_RETRIES) {
+                    retryPosition = player?.currentPosition?.coerceAtLeast(0L) ?: retryPosition
+                    streamRetries++
+                    retrying = true
+                    showWaiting()
+                    handler.removeCallbacks(retryStream)
+                    // 2, 4, 6 s: enough for the network of a woken set-top box to come up
+                    handler.postDelayed(retryStream, 2000L * streamRetries)
+                    return
+                }
+                retrying = false
                 // a film opened from the card: the next source starts by itself
                 if (!everReady && PlaybackFallback.next(this@PlayerActivity, tmdbId)) return
                 showErrorDialog(error)
@@ -337,7 +399,14 @@ class PlayerActivity : Activity() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 android.util.Log.i("LazyTV", "player state " + state)
-                if (state == Player.STATE_READY) everReady = true
+                if (state == Player.STATE_READY) {
+                    everReady = true
+                    retrying = false
+                    val now = System.currentTimeMillis()
+                    if (now - readySince > 60_000L) streamRetries = 0
+                    readySince = now
+                    handler.removeCallbacks(startWatchdog)
+                }
                 // the buffer is empty: the same circle with dots as without internet (no separate rotating arc over the video)
                 bufferEmpty = state == Player.STATE_BUFFERING
                 showWaiting()
@@ -357,9 +426,7 @@ class PlayerActivity : Activity() {
         exo.playWhenReady = true
         player = exo
         // a stream that neither fails nor starts (a silent site) must not hold the screen: after 15 s the next source is tried
-        handler.postDelayed({
-            if (!everReady && !isFinishing && !releasing) PlaybackFallback.next(this, tmdbId)
-        }, 15_000)
+        handler.postDelayed(startWatchdog, STREAM_TIMEOUT_MS)
         handler.postDelayed(saver, 10_000)
         handler.post(ticker)
         // on opening the controls stay hidden: the film is still loading and the screen shows only that; a tap or the remote's
@@ -412,6 +479,18 @@ class PlayerActivity : Activity() {
         switchTo(queueIndex + 1, toast = true, saveCurrent = false)
     }
 
+    /** A new stream starts from a clean slate: the retries and the "already playing" mark of the previous one say nothing about it. */
+    private fun resetStreamState() {
+        everReady = false
+        streamRetries = 0
+        retrying = false
+        retryPosition = 0L
+        readySince = 0L
+        resumeWhenOnline = false
+        // a repeat scheduled for the old stream must not start the new one from the beginning
+        handler.removeCallbacks(retryStream)
+    }
+
     /** Switches to another episode of the queue (also used by the episode buttons in the control row). */
     private fun switchTo(index: Int, toast: Boolean, saveCurrent: Boolean = true) {
         if (releasing) return
@@ -440,6 +519,7 @@ class PlayerActivity : Activity() {
         if (saveCurrent) save()
         queueIndex = index
         url = item.url
+        resetStreamState()
         if (item.watchKey.isNotEmpty()) EpisodeState.setWatched(this, item.watchKey, true)
         titleView.text = item.title
         baseMeta = item.meta
@@ -455,6 +535,8 @@ class PlayerActivity : Activity() {
         }
         exo.prepare()
         exo.playWhenReady = true
+        handler.removeCallbacks(startWatchdog)
+        handler.postDelayed(startWatchdog, STREAM_TIMEOUT_MS)
         updateEpisodeButtons()
         scrollToActiveEpisode()
         resetHideTimer()
@@ -813,6 +895,7 @@ class PlayerActivity : Activity() {
         val targetIndex = queueIndex.coerceIn(0, episodes.size - 1)
         queue = newQueue
         queueIndex = targetIndex
+        resetStreamState()
         val item = queue[targetIndex]
         save()
         url = item.url
@@ -831,6 +914,8 @@ class PlayerActivity : Activity() {
         }
         exo.prepare()
         exo.playWhenReady = true
+        handler.removeCallbacks(startWatchdog)
+        handler.postDelayed(startWatchdog, STREAM_TIMEOUT_MS)
         rebuildEpisodeStrip()
         resetHideTimer()
         Toast.makeText(this, "Источник: ${v.source}", Toast.LENGTH_SHORT).show()
@@ -1327,9 +1412,32 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** The same stream once more, from the same place: offered by the error window after all the attempts have failed. */
+    private fun retryFromDialog() {
+        val exo = player ?: return
+        streamRetries = 0
+        retrying = true
+        retryPosition = exo.currentPosition.coerceAtLeast(0L)
+        showWaiting()
+        handler.removeCallbacks(startWatchdog)
+        handler.postDelayed(startWatchdog, STREAM_TIMEOUT_MS)
+        exo.seekTo(retryPosition)
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    /** Errors of a route that may come back by itself: the same stream deserves another try before another source. */
+    private fun isTransientNetworkError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_TIMEOUT -> true
+        else -> error.cause?.let { Errors.isNetwork(it) } == true
+    }
+
     private fun showErrorDialog(error: PlaybackException) {
         errorDialog?.dismiss()
         val buttons = mutableListOf(
+            DialogButton("Повторить") { retryFromDialog() },
             DialogButton("Открыть во внешнем плеере") {
                 runCatching {
                     startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*"))

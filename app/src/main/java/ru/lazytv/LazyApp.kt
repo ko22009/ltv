@@ -3,6 +3,11 @@ package ru.lazytv
 import android.app.Activity
 import android.app.Application
 import android.app.Application.ActivityLifecycleCallbacks
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import com.lmd.dpi.DpiBypass
 
@@ -65,6 +70,19 @@ class LazyApp : Application() {
             override fun onActivityDestroyed(activity: Activity) {}
         })
         Connectivity.init(this)
+        // the set-top box may sleep for hours: on waking the network and the decided ways to the sites are read again,
+        // otherwise the first stream of the day fails on an old route and the player takes it for a dead source
+        val wakeUp = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                Connectivity.refresh()
+            }
+        }
+        val screenFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(wakeUp, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(wakeUp, screenFilter)
         OfflineCover.start()
         RemoteConfig.init(this)
         Cinema.init(this)
