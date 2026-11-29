@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 
 /**
@@ -26,6 +27,11 @@ class FavoritesPageFragment : Fragment() {
     private val titleHolders = mutableListOf<Presenter.ViewHolder>()
     private var titles = listOf<Title>()
     private val cardPresenter = CardPresenter()
+    // the cards of every block in the order they were drawn: after a removal the focus goes to the card in the same place
+    private val continueCards = mutableListOf<View>()
+    private val bookmarkCards = mutableListOf<View>()
+    private val episodeCards = mutableListOf<View>()
+    private val watchedCards = mutableListOf<View>()
 
     private fun state(): String {
         val ctx = requireContext()
@@ -107,6 +113,10 @@ class FavoritesPageFragment : Fragment() {
         content.removeAllViews()
         lastHeader = null
         titleHolders.clear()
+        continueCards.clear()
+        bookmarkCards.clear()
+        episodeCards.clear()
+        watchedCards.clear()
         firstFocus = null
         // a rebuilt page starts from the top: the old cards are gone
         lastFocus = null
@@ -146,6 +156,13 @@ class FavoritesPageFragment : Fragment() {
 
         // the same pitch as the grid of the catalog: five columns over the width of the page
         val pitch = tvGridPitch(scale)
+        // the remote has no obvious "remove": the same rule as on the phone, where the holding is written on the block
+        content.addView(TextView(ctx).apply {
+            text = "Удерживайте OK, чтобы убрать из списка"
+            setTextColor(TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * scale)
+            setPadding(pad, 0, 0, (18 * scale).toInt())
+        })
 
         if (unfinished.isNotEmpty()) {
             addHeader("Продолжить просмотр", pad, scale, first = true)
@@ -153,26 +170,33 @@ class FavoritesPageFragment : Fragment() {
                 val app = ctx.applicationContext
                 Thread { if (TitleProgress.complete(app)) activity?.runOnUiThread { if (isAdded) fill() } }.start()
             }
-            addGrid(unfinished.map { title ->
+            addGrid(unfinished.mapIndexed { index, title ->
                 val holder = cardPresenter.onCreateViewHolder(content)
                 cardPresenter.onBindViewHolder(holder, title)
                 holder.view.setOnClickListener {
                     startActivity(Intent(ctx, DetailsActivity::class.java).putExtras(title.toExtras()))
                 }
+                // the place stays in "continue watching" until it is removed here or the film is finished
+                holder.view.setOnLongClickListener {
+                    removeCard(continueCards, index, "Убрано из «Продолжить просмотр»") {
+                        TitleProgress.remove(ctx, title.tv, title.id)
+                    }
+                    true
+                }
+                continueCards.add(holder.view)
                 holder.view
             }, pad, pitch)
             if (titles.isNotEmpty() || torrentCards.isNotEmpty()) addHeader("Закладки", pad, scale)
         }
         if (titles.isNotEmpty() || torrentCards.isNotEmpty()) {
-            val views = titles.map { title ->
+            val titleCount = titles.size
+            val views = titles.mapIndexed { index, title ->
                 val holder = cardPresenter.onCreateViewHolder(content)
-                cardPresenter.onBindViewHolder(holder, title)
                 titleHolders.add(holder)
-                holder.view.setOnClickListener {
-                    startActivity(Intent(ctx, DetailsActivity::class.java).putExtras(title.toExtras()))
-                }
+                bindBookmark(holder, title, index)
+                bookmarkCards.add(holder.view)
                 holder.view
-            } + torrentCards.map { (torrent, film) ->
+            } + torrentCards.mapIndexed { index, (torrent, film) ->
                 val holder = cardPresenter.onCreateViewHolder(content)
                 cardPresenter.onBindViewHolder(holder, film)
                 holder.view.setOnClickListener {
@@ -183,6 +207,13 @@ class FavoritesPageFragment : Fragment() {
                             .putExtra("leeches", torrent.leeches).putExtra("source", torrent.source)
                     )
                 }
+                holder.view.setOnLongClickListener {
+                    removeCard(bookmarkCards, titleCount + index, "Убрано из закладок") {
+                        FavoriteTorrents.toggle(ctx, torrent, film)
+                    }
+                    true
+                }
+                bookmarkCards.add(holder.view)
                 holder.view
             }
             addGrid(views, pad, pitch)
@@ -191,7 +222,7 @@ class FavoritesPageFragment : Fragment() {
         if (episodes.isNotEmpty()) {
             addHeader("Избранные серии", pad, scale)
             val presenter = FavoriteEpisodePresenter()
-            addGrid(episodes.map { item ->
+            addGrid(episodes.mapIndexed { index, item ->
                 val holder = presenter.onCreateViewHolder(content)
                 presenter.onBindViewHolder(holder, item)
                 holder.view.setOnClickListener {
@@ -203,19 +234,73 @@ class FavoritesPageFragment : Fragment() {
                             .putExtra("episodeIndex", item.index)
                     )
                 }
+                holder.view.setOnLongClickListener {
+                    removeCard(episodeCards, index, "Убрано из закладок") {
+                        EpisodeState.toggleFavorite(ctx, item)
+                    }
+                    true
+                }
+                episodeCards.add(holder.view)
                 holder.view
             }, pad, pitch)
         }
-        if (seenTitles.isNotEmpty()) addWatched(seenTitles.map { title ->
+        if (seenTitles.isNotEmpty()) addWatched(seenTitles.mapIndexed { index, title ->
             val holder = cardPresenter.onCreateViewHolder(content)
             cardPresenter.onBindViewHolder(holder, title)
             holder.view.setOnClickListener {
                 startActivity(Intent(ctx, DetailsActivity::class.java).putExtras(title.toExtras()))
             }
+            holder.view.setOnLongClickListener {
+                removeCard(watchedCards, index, "Отметка снята") {
+                    Watched.set(ctx, title, false)
+                }
+                true
+            }
+            watchedCards.add(holder.view)
             holder.view
         }, pad, scale, pitch)
         // room under the last row for the focused card that grows
         content.addView(View(ctx), LinearLayout.LayoutParams(1, (24 * scale).toInt()))
+    }
+
+    /**
+     * Takes the card [index] of a block out of its list, draws the page again and puts the focus on the card that came
+     * to its place (the last one when the tail was removed); the remote stays where it was, not back at the menu.
+     */
+    private fun removeCard(views: MutableList<View>, index: Int, message: String, remove: () -> Unit) {
+        val scrollY = scroll.scrollY
+        remove()
+        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+        fill()
+        // the page is laid out first: then the scroll returns to its place and the focus shows the card that took it
+        scroll.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                scroll.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                if (!isAdded) return
+                scroll.scrollTo(0, scrollY)
+                val target = views.getOrNull(index) ?: views.lastOrNull() ?: firstFocus
+                if (target != null) {
+                    target.requestFocus()
+                } else {
+                    // the block is gone and there is nothing left on the page: the cursor goes to the menu, not into the void
+                    (parentFragment as? MainFragment)?.focusMenu()
+                }
+            }
+        })
+    }
+
+    /** A bookmarked film: a tap opens the card, a holding of OK takes it out of the bookmarks. */
+    private fun bindBookmark(holder: Presenter.ViewHolder, title: Title, index: Int) {
+        cardPresenter.onBindViewHolder(holder, title)
+        holder.view.setOnClickListener {
+            startActivity(Intent(requireContext(), DetailsActivity::class.java).putExtras(title.toExtras()))
+        }
+        holder.view.setOnLongClickListener {
+            removeCard(bookmarkCards, index, "Убрано из закладок") {
+                Favorites.set(requireContext(), title, null)
+            }
+            true
+        }
     }
 
     /** Kept over redraws: the list stays open if the user opened it. */
@@ -322,7 +407,7 @@ class FavoritesPageFragment : Fragment() {
             activity?.runOnUiThread {
                 if (!isAdded || titles !== asked || fixed == asked) return@runOnUiThread
                 fixed.forEachIndexed { i, t ->
-                    if (i < titleHolders.size && asked[i] != t) cardPresenter.onBindViewHolder(titleHolders[i], t)
+                    if (i < titleHolders.size && asked[i] != t) bindBookmark(titleHolders[i], t, i)
                 }
                 titles = fixed
                 // the new records are in the preferences: the page must not take them for a change and redraw
