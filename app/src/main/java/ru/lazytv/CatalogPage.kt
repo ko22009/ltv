@@ -96,14 +96,17 @@ class CatalogPageFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         // the header is a part of the page: it lies over the grid and goes up with the scroll (CardGridView.scrollHeaderAway)
         val page = FrameLayout(requireContext())
-        // the same left edge as the rows of the other pages (to the right of the icon rail) and the top margin of the rows
-        page.setPadding(px(92), px(21), px(48), px(16))
+        // the same left and right edges as the rows of the other pages (to the right of the icon rail); the page has no
+        // top and bottom margins, so the cards go down to the bottom edge and the header keeps its own top indent
+        page.setPadding(px(92), 0, px(48), 0)
         // the header is cut at the page's top edge while it scrolls away
         page.clipChildren = true
         page.clipToPadding = false
         // the name of the page, the buttons, the line of the chosen filters and the error with its button: the whole header
         val top = LinearLayout(requireContext())
         top.orientation = LinearLayout.VERTICAL
+        // the top indent is the header's own: it scrolls away together with the header
+        top.setPadding(0, px(21), 0, 0)
 
         // the name of the page, like the title row of the other pages, and the buttons of the list in the same line
         val header = LinearLayout(requireContext())
@@ -174,6 +177,9 @@ class CatalogPageFragment : Fragment() {
             }
         }
         grid = titleCardGrid(requireContext(), scale, cards, COLUMNS)
+        // no reserved strip under the last row: the cards reach the page's bottom edge (the glow of the bottom row is cut
+        // by the screen edge)
+        grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, 0)
         // up from the first row of the grid is sent to the buttons by hand
         grid.keyIntercept = { event ->
             val up = event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP && event.action == android.view.KeyEvent.ACTION_DOWN
@@ -205,8 +211,8 @@ class CatalogPageFragment : Fragment() {
         }
 
         val body = FrameLayout(requireContext()).apply {
-            // the grid's cards must not run over the buttons above it (the grid itself does not clip, the shadow of the
-            // focused card has to show), so the scrolled list is cut exactly at the page's grid area
+            // the grid itself does not clip (the glow of the focused card has to show), so the list is cut at the page's
+            // edges here; the header lies over the grid and moves with the same scroll, the rows stay below it
             clipChildren = true
             clipToPadding = true
             addView(grid, FrameLayout.LayoutParams(-1, -1))
