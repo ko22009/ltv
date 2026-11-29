@@ -225,6 +225,22 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         }
     }
 
+    /**
+     * The frame and the glow are drawn over the neighbours, so a change of the focus outside the grid (the menu, a button
+     * above) must repaint the grid too: otherwise the halo of the last card stays on the screen after the focus left it.
+     */
+    private val focusWatcher = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { _, _ -> invalidate() }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnGlobalFocusChangeListener(focusWatcher)
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalFocusChangeListener(focusWatcher)
+        super.onDetachedFromWindow()
+    }
+
     private var warmPosted = false
     private var peekPosted = false
 
