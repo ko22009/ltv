@@ -177,7 +177,7 @@ class SearchPageFragment : Fragment() {
 
         recentHeader = LinearLayout(requireContext())
         recentHeader.gravity = Gravity.CENTER_VERTICAL
-        recentHeader.setPadding(0, px(16), 0, px(4))
+        recentHeader.setPadding(0, px(8), 0, px(4))
         recentHeader.visibility = View.GONE
         recentHeader.addView(label("Недавно открытое", 22f), LinearLayout.LayoutParams(-2, -2))
         recentActions = LinearLayout(requireContext())

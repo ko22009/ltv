@@ -132,7 +132,7 @@ class FavoritesPageFragment : Fragment() {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale)
             // the same distance from the title to the first card as on the pages of the catalog ("Фильмы", "Сериалы")
-            setPadding(pad, (24 * scale).toInt(), 0, (31 * scale).toInt())
+            setPadding(pad, (16 * scale).toInt(), 0, (18 * scale).toInt())
         })
 
         val unfinished = TitleProgress.titles(ctx)
@@ -164,7 +164,7 @@ class FavoritesPageFragment : Fragment() {
             text = "Удерживайте OK, чтобы убрать из списка"
             setTextColor(TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f * scale)
-            setPadding(pad, 0, 0, (18 * scale).toInt())
+            setPadding(pad, 0, 0, (12 * scale).toInt())
         })
 
         if (unfinished.isNotEmpty()) {
@@ -353,7 +353,7 @@ class FavoritesPageFragment : Fragment() {
             this.text = text
             setTextColor(TEXT_MUTED)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale)
-            setPadding(pad, if (first) 0 else (18 * scale).toInt(), 0, (6 * scale).toInt())
+            setPadding(pad, if (first) 0 else (12 * scale).toInt(), 0, (6 * scale).toInt())
         }
         // the heading of the first block is not an anchor: the page scrolls to its very top, to the page title
         lastHeader = if (first) null else header

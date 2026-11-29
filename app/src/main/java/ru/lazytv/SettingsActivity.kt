@@ -47,7 +47,7 @@ class SettingsActivity : FragmentActivity() {
         val root = FrameLayout(this).apply { background = calmBackground() }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (isMobileUi()) setPadding(px(16), px(16), px(16), px(12)) else setPadding(px(64), px(36), px(64), px(24))
+            if (isMobileUi()) setPadding(px(16), px(16), px(16), px(12)) else setPadding(px(64), px(20), px(64), px(24))
         }
         val back = backButton(this, scale) { finish() }
         val header = LinearLayout(this).apply {
@@ -243,7 +243,7 @@ open class SettingsScreen : Fragment() {
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = calmBackground()
-            if (mobile) setPadding(px(16), px(16), px(16), px(8)) else setPadding(px(64), px(36), px(64), px(24))
+            if (mobile) setPadding(px(16), px(16), px(16), px(8)) else setPadding(px(64), px(20), px(64), px(24))
         }
         val back = backButton(ctx, scale) { requireActivity().finish() }
         val sectionTitle = arguments?.getString("section").orEmpty()

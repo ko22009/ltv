@@ -193,6 +193,38 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         if (peek in 1..MAX_PEEK) scrollBy(0, -peek)
     }
 
+    /**
+     * The accent glow round the focused card. The system shadow of the elevation is black and is not seen on the dark
+     * page, so the glow is drawn by the grid itself: three thin accent rings just outside the card (the card cuts its own
+     * drawing by its outline, so it cannot draw them itself).
+     */
+    private val glowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+    }
+
+    // counted once: the scale and the accent are asked for on every frame of a move, and uiScale() reads the settings
+    private val glowStep = (3 * context.uiScale()).coerceAtLeast(2f)
+    private val glowRgb = FOCUS_FILL and 0x00FFFFFF
+    private val glowCardRadius = TITLE_CARD_RADIUS * CARD_SCALE * context.uiScale()
+
+    override fun dispatchDraw(canvas: android.graphics.Canvas) {
+        super.dispatchDraw(canvas)
+        val child = focusedChild ?: return
+        // only the film cards wear the glow: a tile is already filled with the accent under the focus (textTilePlate)
+        if (child !is TitleCard) return
+        glowPaint.strokeWidth = glowStep
+        // from the outer ring in: the farther from the card, the weaker the accent
+        for (ring in 3 downTo 1) {
+            val grow = (ring - 0.5f) * glowStep
+            glowPaint.color = glowRgb or ((0x14 + (3 - ring) * 0x12) shl 24)
+            val radius = glowCardRadius + grow
+            canvas.drawRoundRect(
+                child.left - grow, child.top - grow, child.right + grow, child.bottom + grow,
+                radius, radius, glowPaint,
+            )
+        }
+    }
+
     private var warmPosted = false
     private var peekPosted = false
 

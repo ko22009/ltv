@@ -266,10 +266,11 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         clipToOutline = true
     }
 
-    // the focused card is marked with an accent frame, it does not grow: growing made the text blurry and pushed the rows
+    // the focused card is marked with an accent frame and a shadow, it does not grow: growing made the text blurry and
+    // pushed the rows around
     private val framePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
-        strokeWidth = px(2f).toFloat()
+        strokeWidth = px(4f).toFloat()
         color = cursorFill(context)
     }
 
@@ -278,7 +279,8 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         super.dispatchDraw(canvas)
         if (!isFocused) return
         val inset = framePaint.strokeWidth / 2f
-        val radius = px(TITLE_CARD_RADIUS).toFloat()
+        // the inner curve of the card's outline: the frame's outer edge then follows the card's own rounded corner
+        val radius = (px(TITLE_CARD_RADIUS) - inset).coerceAtLeast(0f)
         canvas.drawRoundRect(inset, inset, width - inset, height - inset, radius, radius, framePaint)
     }
 
@@ -299,11 +301,13 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         }
     }
 
-    // the focused card is marked with the accent frame instead of growing, see dispatchDraw
+    // the focused card is marked with the accent frame and lifted by its shadow instead of growing, see dispatchDraw
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (gainFocus) { onFocused?.invoke(); applyMarks() }
         dim(if (gainFocus) focusAlpha() else restAlpha(), true)
+        // the shadow of the focused card falls on its neighbours: the grid keeps the room for it (clipChildren is off there)
+        animate().translationZ(if (gainFocus) px(SHADOW_LIFT).toFloat() else 0f).setDuration(120).start()
         invalidate()
     }
 
@@ -325,6 +329,8 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
     }
 
     fun bind(title: Title) {
+        // a recycled card must not come back lifted by the shadow of a card that had the focus before
+        translationZ = 0f
         if (shownId != title.id) {
             cancelPoster()
             poster.setImageDrawable(null)
@@ -382,15 +388,16 @@ fun formatRuntime(minutes: Int): String = when {
     else -> "${minutes / 60} ч ${minutes % 60} мин"
 }
 /**
- * Room around a grid of cards (dp of the screen): the focused card grows into it, and the grid cuts what goes past it.
- * The card grows by 15% (about 15 dp at the sides, 24 dp up and down at the card scale 0.82): the side room must hold that,
- * the top one is the room plus the card's own margin.
+ * Room around a grid of cards (design units): the accent frame and its glow of the focused card go into it, and the grid
+ * cuts what goes past it. The card does not grow any more, so the room is only what the frame and the glow need.
  */
-private const val GRID_EDGE_SIDE = 20
-/** The grid's top padding: the room the enlarged card grows into above the first row (it grows by 14%, about 24 dp up). With the gap below it is 28, as the cards always started. */
-private const val GRID_EDGE_TOP = 26
-/** The grid's bottom padding: the focused card of the last visible row grows down into it (the card grows by 14%, about 24 dp at its height), so the page does not cut it. */
-private const val GRID_EDGE_BOTTOM = 28
+internal const val GRID_EDGE_SIDE = 12
+/** How high the focused card is lifted: its shadow falls on the neighbours, the room round the grid holds it. */
+private const val SHADOW_LIFT = 10f
+/** The grid's top padding: room for the glow of the focused card of the first row. */
+private const val GRID_EDGE_TOP = 10
+/** The grid's bottom padding: room for the glow of the focused card of the last visible row. */
+private const val GRID_EDGE_BOTTOM = 14
 /** The grid starts this much below the header, so a scrolling list is cut with a gap instead of sticking to it. */
 private const val GRID_TOP_GAP = 2
 

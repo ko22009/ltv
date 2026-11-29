@@ -202,9 +202,9 @@ class CatalogPageFragment : Fragment() {
         }
 
         val body = FrameLayout(requireContext()).apply {
-            // the focused card of the last row or column grows past the grid: the body must not cut its shadow and its
-            // plates, the page's padding round the grid is the room for that growth
-            clipChildren = false
+            // the grid's cards must not run over the buttons above it (the grid itself does not clip, the shadow of the
+            // focused card has to show), so the scrolled list is cut exactly at the page's grid area
+            clipChildren = true
             clipToPadding = true
             addView(grid, FrameLayout.LayoutParams(-1, -1))
             // one spinner over the whole page until the first cards come
