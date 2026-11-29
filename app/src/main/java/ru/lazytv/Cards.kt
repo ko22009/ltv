@@ -497,6 +497,7 @@ fun titleCardGrid(
  * When the first row leaves the screen, the list is scrolled further than the header and the header is hidden completely.
  */
 fun CardGridView.scrollHeaderAway(header: View) {
+    scrollHeader = header
     val gridTop = paddingTop
     // the header leaves the page completely: its bottom is taken in the page's coordinates, so a top padding of the page
     // or of the header itself is included

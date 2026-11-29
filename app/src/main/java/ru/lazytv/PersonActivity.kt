@@ -61,7 +61,7 @@ class PersonActivity : Activity() {
         val header = LinearLayout(this)
         header.gravity = Gravity.CENTER_VERTICAL
         // the page has no top margin on TV: the header keeps the indent
-        if (!isMobileUi()) header.setPadding(0, px(36), 0, 0)
+        if (!isMobileUi()) header.setPadding(0, px(24), 0, 0)
         header.addView(back, LinearLayout.LayoutParams(px(56), px(56)).apply { rightMargin = px(16) })
         header.addView(title)
         // the top of the page: the header, the band with the photo and biography, the "Фильмография" heading. On TV it
@@ -113,7 +113,7 @@ class PersonActivity : Activity() {
                         return@onSuccess
                     }
                     // the heading looks like «В ролях» on the title card
-                    top.addView(label("Фильмография", 22f, bold = true).apply { setPadding(0, px(16), 0, px(4)) })
+                    top.addView(label("Фильмография", 22f, bold = true).apply { setPadding(0, px(12), 0, px(4)) })
                     if (isMobileUi()) {
                         // the same cards as the films page of the phone (rating on the poster), not the TV cards
                         val list = androidx.recyclerview.widget.RecyclerView(this).apply {
@@ -181,7 +181,7 @@ class PersonActivity : Activity() {
         band.orientation = LinearLayout.HORIZONTAL
         // the band is a card of the same look as the people cards of the title card (not focusable: only the resting outline shows)
         band.background = personCardBackground(scale)
-        band.setPadding(px(16), px(16), px(16), px(16))
+        band.setPadding(px(12), px(12), px(12), px(12))
         // initials on a calm teal plate sit under the photo: they show while it loads and for a person who has none
         val initials = person.name.split(' ').filter { it.isNotEmpty() }.take(2).joinToString("") { it.take(1).uppercase() }
         val photo = FrameLayout(this).apply {
@@ -208,7 +208,9 @@ class PersonActivity : Activity() {
                     }).into(image)
             }
         }
-        band.addView(photo, LinearLayout.LayoutParams(px(110), px(150)).apply { rightMargin = px(24) })
+        // the band is kept short so the first row of the filmography fits the screen: neither the photo nor the biography
+        // may take the room of a whole card
+        band.addView(photo, LinearLayout.LayoutParams(px(104), px(140)).apply { rightMargin = px(16) })
         val texts = LinearLayout(this)
         texts.orientation = LinearLayout.VERTICAL
         val facts = listOf(person.role, person.birthday, person.place).filter { it.isNotEmpty() }.joinToString(" • ")
@@ -217,8 +219,14 @@ class PersonActivity : Activity() {
         if (person.biography.isNotEmpty()) texts.addView(label(person.biography, 16f, TEXT_SECONDARY).apply {
             includeFontPadding = false
             setLineSpacing(0f, 1.2f)
-            setPadding(0, px(if (facts.isEmpty()) 0 else 10), 0, 0)
-            maxLines = if (person.biography.length > 400) 4 else 5
+            setPadding(0, px(if (facts.isEmpty()) 0 else 8), 0, 0)
+            // the long text keeps only three lines and the "Читать далее" button on TV: the band stays no taller than the
+            // photo, and the first row of the filmography is not cut by the screen edge; the phone page has the room
+            maxLines = when {
+                person.biography.length <= 400 -> 5
+                isMobileUi() -> 4
+                else -> 3
+            }
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         // a long biography is cut by the band: the button in the middle opens the whole text

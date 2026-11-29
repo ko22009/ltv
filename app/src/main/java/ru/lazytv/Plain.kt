@@ -132,12 +132,18 @@ open class CardGridView(context: Context, private val columns: Int, private val 
 
     /** On for the pages that fit the screen (settings, recent titles); the catalog lists keep the stock scrolling. */
     var stayWhenShown = false
+    /** The header that goes away with the scroll ([scrollHeaderAway]): the first row brings it back. */
+    internal var scrollHeader: View? = null
     private var chosen = 0
+    /** The card the smooth move is going to: the arrows count from it until the move ends and the card takes the focus. */
+    private var pendingFocus = RecyclerView.NO_POSITION
 
     var selectedPosition: Int
-        get() = focusedChild?.let { getChildAdapterPosition(it) }?.takeIf { it >= 0 } ?: chosen
+        get() = pendingFocus.takeIf { it != RecyclerView.NO_POSITION }
+            ?: focusedChild?.let { getChildAdapterPosition(it) }?.takeIf { it >= 0 } ?: chosen
         set(value) {
             chosen = value
+            pendingFocus = RecyclerView.NO_POSITION
             scrollToPosition(value)
         }
 
@@ -163,7 +169,13 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         setItemViewCacheSize(columns * 3)
         addOnScrollListener(object : OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
-                if (newState != SCROLL_STATE_IDLE || peekPosted) return
+                if (newState != SCROLL_STATE_IDLE) return
+                // the smooth move to the next row has ended: the card it was going to takes the focus
+                if (pendingFocus != RecyclerView.NO_POSITION) {
+                    focusPending()
+                    return
+                }
+                if (peekPosted) return
                 peekPosted = true
                 post { peekPosted = false; hideNextRowPeek() }
             }
@@ -238,6 +250,8 @@ open class CardGridView(context: Context, private val columns: Int, private val 
 
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnGlobalFocusChangeListener(focusWatcher)
+        // a screen change in the middle of a smooth move leaves no card that could take the focus
+        pendingFocus = RecyclerView.NO_POSITION
         super.onDetachedFromWindow()
     }
 
@@ -282,6 +296,34 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         // the frame and the glow are drawn over the neighbours: the whole grid is repainted on a change of the focus card,
         // otherwise the halo of the card that just lost the focus stays on the edge of its neighbour
         invalidate()
+        fitIntoView(child)
+        // back on the first row the header is still hidden by the scroll: the page returns to its top, or the owner would
+        // look at the cards with no way to see the name and the buttons above them
+        if (scrollHeader != null && position in 0 until columns) {
+            val first = layoutManager?.findViewByPosition(0)
+            // the first card stands at the grid's top padding when the page is at rest; above that the header is hidden
+            val shift = (first?.top ?: paddingTop) - paddingTop
+            if (shift < 0) post { smoothScrollBy(0, shift) }
+        }
+    }
+
+    /**
+     * The focused card is always shown whole: the stock scroll stops at the cell's edge, so a card of the last visible row
+     * had its lower line cut by the screen edge. The few pixels left over are moved under the cursor as a part of the same
+     * move, not as a separate jump.
+     */
+    private fun fitIntoView(child: View) {
+        if (child.parent !== this) return
+        post {
+            if (child.parent !== this || !child.hasFocus()) return@post
+            val bottom = height - paddingBottom
+            val shift = when {
+                child.top < 0 -> child.top
+                child.bottom > bottom -> child.bottom - bottom
+                else -> 0
+            }
+            if (shift != 0) smoothScrollBy(0, shift)
+        }
     }
 
     /**
@@ -304,7 +346,7 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             val count = adapter?.itemCount ?: 0
             val from = selectedPosition
             val row = from / columns
-            if (row < (count - 1) / columns) moveTo(minOf(from + columns, count - 1))
+            if (row < (count - 1) / columns) moveTo(minOf(from + columns, count - 1), smooth = true)
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -312,6 +354,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
 
     /** Back from the menu or another screen: the focus returns to the card that was chosen last (the first one on a new list). */
     fun focusChosen() {
+        // a smooth move still on its way is dropped: the focus goes to the card chosen last
+        if (pendingFocus != RecyclerView.NO_POSITION) stopScroll()
+        pendingFocus = RecyclerView.NO_POSITION
         val count = adapter?.itemCount ?: 0
         if (count == 0) requestFocus() else moveTo(chosen.coerceIn(0, count - 1))
     }
@@ -319,15 +364,54 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     /** A new list starts: the first card is the chosen one again. */
     fun resetChosen() {
         chosen = 0
+        pendingFocus = RecyclerView.NO_POSITION
     }
 
-    /** Puts the focus on the card at [position], making it first when it is off screen. */
-    private fun moveTo(position: Int) {
+    /**
+     * Puts the focus on the card at [position]. A row that is already attached is focused where it stands; a row off screen
+     * is brought in smoothly by the arrow keys (a jump of a whole page was read as a twitch), while a restore after a
+     * screen change goes there at once.
+     */
+    private fun moveTo(position: Int, smooth: Boolean = false) {
         val ready = findViewHolderForAdapterPosition(position)
         if (ready != null) {
+            // a quick second press found the next row already on its way: its card takes the focus, the old target is dropped
+            if (pendingFocus != RecyclerView.NO_POSITION) {
+                pendingFocus = RecyclerView.NO_POSITION
+                stopScroll()
+            }
             ready.itemView.requestFocus()
             return
         }
+        if (smooth) {
+            pendingFocus = position
+            smoothScrollToPosition(position)
+            return
+        }
+        scrollToPosition(position)
+        addOnLayoutChangeListener(object : OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                removeOnLayoutChangeListener(this)
+                findViewHolderForAdapterPosition(position)?.itemView?.requestFocus()
+            }
+        })
+    }
+
+    /** The smooth move has stopped: the row that was its target holds the focus now. */
+    private fun focusPending() {
+        val position = pendingFocus
+        pendingFocus = RecyclerView.NO_POSITION
+        // the owner may have left the grid and gone to a button or the menu during the move: the focus stays there
+        if (!hasFocus()) {
+            stopScroll()
+            return
+        }
+        val holder = findViewHolderForAdapterPosition(position)
+        if (holder != null) {
+            holder.itemView.requestFocus()
+            return
+        }
+        // the row did not get attached by the smooth move: put it on screen and focus it as before
         scrollToPosition(position)
         addOnLayoutChangeListener(object : OnLayoutChangeListener {
             override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
