@@ -296,8 +296,11 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     }
 
     override fun requestChildFocus(child: View, focused: View?) {
-        super.requestChildFocus(child, focused)
         val position = getChildAdapterPosition(child)
+        // during smooth scroll the platform may hand focus back to a card of the previous row;
+        // block it so only the target card (set by focusPending) can take the focus
+        if (pendingFocus != RecyclerView.NO_POSITION && position >= 0 && position != pendingFocus) return
+        super.requestChildFocus(child, focused)
         if (position >= 0) {
             chosen = position
             onSelected?.invoke(position)
