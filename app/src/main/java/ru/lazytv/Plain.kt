@@ -376,6 +376,14 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             if (row < (count - 1) / columns) moveTo(minOf(from + columns, count - 1), smooth = true)
             return true
         }
+        // up while a smooth move down is still on its way: the move is dropped before the platform looks for the card
+        // above, or the new target would fail the check in requestChildFocus and the focus would be thrown back down
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+            hasFocus() && pendingFocus != RecyclerView.NO_POSITION
+        ) {
+            pendingFocus = RecyclerView.NO_POSITION
+            stopScroll()
+        }
         return super.dispatchKeyEvent(event)
     }
 
