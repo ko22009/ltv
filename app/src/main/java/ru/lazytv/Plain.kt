@@ -199,10 +199,19 @@ open class CardGridView(context: Context, private val columns: Int, private val 
      * row starts outside the page.
      */
     private fun hideNextRowPeek() {
+        // a hidden page (the menu is open) keeps its place: nothing is moved under the owner's back
+        if (!isShown) return
         if (childCount == 0) return
         val last = getChildAt(childCount - 1) ?: return
-        val peek = height - paddingBottom - last.top
+        // the edge of the cell, not of the card: the item decoration adds the half-gap, and the stock layout puts the
+        // cells on the screen by the same line; counting the raw top would leave the list 4 px off that line
+        val peek = height - paddingBottom - (layoutManager?.getDecoratedTop(last) ?: last.top)
         if (peek in 1..MAX_PEEK) scrollBy(0, -peek)
+    }
+
+    /** The strip of the next row is hidden once the page is shown again: a hidden page kept its place untouched. */
+    fun settleAfterShow() {
+        post { hideNextRowPeek() }
     }
 
     /**
@@ -301,8 +310,10 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         // look at the cards with no way to see the name and the buttons above them
         if (scrollHeader != null && position in 0 until columns) {
             val first = layoutManager?.findViewByPosition(0)
-            // the first card stands at the grid's top padding when the page is at rest; above that the header is hidden
-            val shift = (first?.top ?: paddingTop) - paddingTop
+            // the first card stands at the grid's top padding when the page is at rest; above that the header is hidden.
+            // The cell's edge is compared, as follow() and the header listener (Cards.kt) do: the raw top is half a gap
+            // lower, and the page would stop 4 px short of its top
+            val shift = (first?.let { layoutManager?.getDecoratedTop(it) } ?: paddingTop) - paddingTop
             if (shift < 0) post { smoothScrollBy(0, shift) }
         }
     }
@@ -316,10 +327,16 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         if (child.parent !== this) return
         post {
             if (child.parent !== this || !child.hasFocus()) return@post
-            val bottom = height - paddingBottom
+            // the edge of the cell, not of the card: the half-gap decoration is a part of the row, and the stock layout
+            // puts rows on the screen by this line. Comparing the raw card here left the list 4 px off the stock line,
+            // and the next focus move (left or right) pulled it back
+            val manager = layoutManager
+            val top = manager?.getDecoratedTop(child) ?: child.top
+            val bottom = manager?.getDecoratedBottom(child) ?: child.bottom
+            val limit = height - paddingBottom
             val shift = when {
-                child.top < 0 -> child.top
-                child.bottom > bottom -> child.bottom - bottom
+                top < 0 -> top
+                bottom > limit -> bottom - limit
                 else -> 0
             }
             if (shift != 0) smoothScrollBy(0, shift)
@@ -333,16 +350,23 @@ open class CardGridView(context: Context, private val columns: Int, private val 
      */
     private fun shownWhole(child: View): Boolean {
         // the card itself, without the gap round it. The last row may stand below the grid's own edge (in the page's bottom
-        // padding) and still be wholly on the screen: that counts as shown, so the bottom is checked against the screen
+        // padding) and still be wholly on the screen: that counts as shown, so the bottom is checked against the screen.
+        // The edge of the cell is compared, as the stock layout does, or a row a half-gap past that edge would be taken
+        // for shown and then pulled by the first focus move
+        val manager = layoutManager
+        val top = manager?.getDecoratedTop(child) ?: child.top
+        val bottom = manager?.getDecoratedBottom(child) ?: child.bottom
         val onScreen = IntArray(2).also { child.getLocationOnScreen(it) }
-        return child.top >= -paddingTop && onScreen[1] + child.height <= rootView.height
+        return top >= -paddingTop && onScreen[1] + child.height + (bottom - child.bottom) <= rootView.height
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (keyIntercept?.invoke(event) == true) return true
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && focusedChild != null) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && hasFocus()) {
             // the next row is not made yet while it is off screen, and the platform search then gives up or jumps away:
-            // the grid walks down by itself, and from the last row the focus stays
+            // the grid walks down by itself, and from the last row the focus stays. The check is on the grid's own
+            // focus, not on the focused card: a row change recycles the card that had the focus, and for a moment no
+            // child holds it; the platform then moved the cursor sideways along the same row instead of down
             val count = adapter?.itemCount ?: 0
             val from = selectedPosition
             val row = from / columns

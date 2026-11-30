@@ -280,8 +280,14 @@ class CatalogPageFragment : Fragment() {
         // delayed repeats below stay careful so they do not pull the focus back after the user has gone to the menu
         take(force)
         // only the frame of the first layout: a later repeat would pull the focus back from the buttons the user has
-        // already reached (there is no browse screen any more that hands the focus to the first button by itself)
-        grid.doOnLayout { it.post { if (isAdded) take() } }
+        // already reached (there is no browse screen any more that hands the focus to the first button by itself).
+        // A list still moving to a row has no card with the focus for a moment: the repeat must not take that for
+        // "nobody holds the focus" and pull the cursor back to the card chosen before
+        grid.doOnLayout {
+            it.post {
+                if (isAdded && grid.scrollState == RecyclerView.SCROLL_STATE_IDLE) take()
+            }
+        }
     }
 
     /** The button above the focused card (or the closest one to it): the first cards go up to the filters, the next ones to the sort. */
@@ -385,6 +391,8 @@ class CatalogPageFragment : Fragment() {
             startOver()
         } else if (cards.size() > 0) {
             cards.notifyArrayItemRangeChanged(0, cards.size())
+            // the hidden page did not move; the strip of the next row is hidden now, once, instead of under the menu
+            grid.settleAfterShow()
         }
     }
 
