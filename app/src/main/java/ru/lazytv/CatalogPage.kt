@@ -244,8 +244,9 @@ class CatalogPageFragment : Fragment() {
     private var wantCardFocus = false
 
     /**
-     * Puts the focus on the first card of the list instead of the filter buttons. Returns false when the cards are
-     * not there yet (skeletons); the focus is handed over as soon as they arrive.
+     * Puts the focus on the card that was left with, instead of the filter buttons. The list keeps its scroll and the
+     * header its place, as on the bookmarks and search pages; a page that has never been shown starts on its first card.
+     * Returns false when the cards are not there yet (skeletons); the focus is handed over as soon as they arrive.
      */
     fun focusFirstCard(): Boolean {
         // asked before the page is built or filled (a cold start): remembered, done when the cards stand
@@ -254,8 +255,8 @@ class CatalogPageFragment : Fragment() {
             return false
         }
         wantCardFocus = false
-        // coming from the menu works like the first opening: the first card, not the one left earlier
-        grid.resetChosen()
+        // the chosen card is kept between visits (CardGridView.focusChosen); it is reset to the first one only when the
+        // list itself starts over (a filter or sort change)
         claimGrid(force = true)
         return true
     }
@@ -370,15 +371,20 @@ class CatalogPageFragment : Fragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        if (!hidden && ::grid.isInitialized) {
-            val current = CatalogFilter.signature(requireContext(), category.id)
-            if (current != signature) {
-                signature = current
-                renderButtons()
-                startOver()
-            } else if (cards.size() > 0) {
-                cards.notifyArrayItemRangeChanged(0, cards.size())
-            }
+        if (!::grid.isInitialized) return
+        if (hidden) {
+            // the page is left exactly as it stands: a smooth move still on its way must not carry the list further
+            // while the menu is open, otherwise the returned page (and its header) would differ from the left one
+            grid.stopScroll()
+            return
+        }
+        val current = CatalogFilter.signature(requireContext(), category.id)
+        if (current != signature) {
+            signature = current
+            renderButtons()
+            startOver()
+        } else if (cards.size() > 0) {
+            cards.notifyArrayItemRangeChanged(0, cards.size())
         }
     }
 
