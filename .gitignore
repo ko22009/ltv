@@ -9,3 +9,4 @@ build/
 dist/SHA256SUMS.txt
 captures/
 .DS_Store
+.opencode/
