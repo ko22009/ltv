@@ -78,11 +78,17 @@ class GalleryActivity : Activity() {
             setPadding(dp(64), dp(24), dp(64), 0)
         }
 
-        backBtn = backButton(this, scale) { finish() }
+        // the same plate as the Back key and the gallery mark of the title card: the header lies on the picture
+        backBtn = backButton(this, scale, OVERLAY_LIGHT) { finish() }
 
+        // the title and the counter share one plate: the header lies on the picture and must read on a light backdrop too
         val titleBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, 0, 0)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = GradientDrawable().apply {
+                setColor(OVERLAY_LIGHT)
+                cornerRadius = dp(TITLE_CARD_RADIUS.toInt()).toFloat()
+            }
         }
         titleView = TextView(this).apply {
             text = name
@@ -90,22 +96,18 @@ class GalleryActivity : Activity() {
             setTextColor(Color.WHITE)
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         counterView = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f * scale)
-            // the counter stands on the picture: a dark plate keeps it readable over a light backdrop
             setTextColor(Color.WHITE)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            background = GradientDrawable().apply {
-                setColor(OVERLAY_LIGHT)
-                cornerRadius = dp(TITLE_CARD_RADIUS.toInt()).toFloat()
-            }
         }
-        titleBox.addView(titleView)
-        titleBox.addView(counterView)
+        // the widths are taken from the text, not from the parent: a matching width collapses the plate to the counter
+        titleBox.addView(titleView, LinearLayout.LayoutParams(-2, -2))
+        titleBox.addView(counterView, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
 
         header.addView(backBtn, LinearLayout.LayoutParams(dp(56), dp(56)))
-        header.addView(titleBox, LinearLayout.LayoutParams(-2, -2))
+        header.addView(titleBox, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(16) })
         root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         if (mobile) setupPhoneChrome()
 
