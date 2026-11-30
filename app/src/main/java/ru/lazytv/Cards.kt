@@ -541,8 +541,23 @@ fun CardGridView.scrollHeaderAway(header: View) {
         height = fresh
         // outside the layout pass: a requestLayout inside it would be dropped
         post {
+            // the header has just changed its height (the search history or the line of the filters has appeared): while
+            // the page stands at its top the first row must move down with it. A changed padding alone does not move the
+            // rows: the list keeps the place of its children, and the stale row would sit above the header.
+            // the grid is always built on GridLayoutManager ([CardGridView]): the first visible row and the anchoring
+            // of the first card at the padding are asked from it
+            val manager = layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+            val first = manager?.findViewByPosition(0)
+            val atTop = childCount == 0 || (
+                manager != null && first != null && manager.findFirstVisibleItemPosition() == 0 &&
+                    manager.getDecoratedTop(first) >= paddingTop - 1
+            )
             setPadding(paddingLeft, gridTop + height, paddingRight, paddingBottom)
-            follow()
+            if (atTop) {
+                manager?.scrollToPositionWithOffset(0, 0)
+            } else {
+                follow()
+            }
         }
     }
     addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {

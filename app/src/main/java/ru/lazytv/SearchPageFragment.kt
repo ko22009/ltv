@@ -90,13 +90,15 @@ class SearchPageFragment : Fragment() {
         chipButton(requireContext(), scale, caption, icon).apply { setOnClickListener { action() } }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        val page = LinearLayout(requireContext())
-        page.orientation = LinearLayout.VERTICAL
+        // the header is a part of the page: it lies over the grid and goes up with the scroll (CardGridView.scrollHeaderAway),
+        // as on the catalogue page; nothing stays fixed at the top
+        val page = FrameLayout(requireContext())
         // the page sits to the right of the icon rail (the left edge is where the cards of the rows start); there are no
         // top and bottom margins, so the top indent is kept by the search bar and the cards go down to the bottom edge
         page.setPadding(px(92), 0, px(48), 0)
-        // the focused card grows past its cell: the page must not cut it
-        page.clipChildren = false
+        // the header is cut at the page's top edge while it scrolls away; the grid keeps the glow of the focused card
+        // inside the body wrapper below
+        page.clipChildren = true
         page.clipToPadding = false
 
         // microphone and the input
@@ -169,7 +171,6 @@ class SearchPageFragment : Fragment() {
         top.setPadding(0, px(24), 0, 0)
         top.addView(searchBar, LinearLayout.LayoutParams(-1, -2))
         top.addView(historyBlock)
-        page.addView(top, LinearLayout.LayoutParams(-1, -2))
 
         recentHeader = LinearLayout(requireContext())
         recentHeader.gravity = Gravity.CENTER_VERTICAL
@@ -178,12 +179,12 @@ class SearchPageFragment : Fragment() {
         recentHeader.addView(label("Недавно открытое", 22f), LinearLayout.LayoutParams(-2, -2))
         recentActions = LinearLayout(requireContext())
         recentHeader.addView(recentActions, LinearLayout.LayoutParams(-2, px(CHIP_HEIGHT)).apply { leftMargin = px(8) })
-        page.addView(recentHeader)
+        top.addView(recentHeader)
 
         message = label("", 16f, TEXT_SECONDARY)
         message.setPadding(0, px(16), 0, 0)
         message.visibility = View.GONE
-        page.addView(message)
+        top.addView(message)
 
         cards.listener = object : ItemList.Listener() {
             override fun onCreate(holder: ItemList.Holder) {
@@ -213,11 +214,22 @@ class SearchPageFragment : Fragment() {
         }
         loader = LoadingView(requireContext(), scale, "")
         loader.visibility = View.GONE
-        val body = FrameLayout(requireContext())
-        body.addView(grid, FrameLayout.LayoutParams(-1, -1))
-        body.addView(loader, FrameLayout.LayoutParams(-1, -1))
-        page.addView(body, titleGridParams(scale))
+        // the grid fills the whole page and its first row starts under the header; the header lies over it and goes up
+        // with the scroll, the cards are cut at the page's edges here (the grid itself keeps the glow of the focused card)
+        val body = FrameLayout(requireContext()).apply {
+            clipChildren = true
+            clipToPadding = true
+            addView(grid, FrameLayout.LayoutParams(-1, -1))
+            addView(loader, FrameLayout.LayoutParams(-1, -1))
+        }
+        page.addView(body, FrameLayout.LayoutParams(-1, -1).apply {
+            val side = (GRID_EDGE_SIDE * scale).toInt()
+            setMargins(-side, 0, -side, 0)
+        })
+        page.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         showHistory()
+        // the whole top (the field, the search history, the buttons of the viewing history) scrolls away with the cards
+        grid.scrollHeaderAway(top)
         // remembers whether the cursor last stood on a card (not on the field or a button): the menu returns there
         page.viewTreeObserver.addOnGlobalFocusChangeListener { _, new ->
             if (new != null && new.isDescendantOf(page)) onCard = new.isDescendantOf(grid)
