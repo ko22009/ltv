@@ -134,7 +134,7 @@ class SearchPageFragment : Fragment() {
         val historyHeader = LinearLayout(requireContext())
         historyHeader.gravity = Gravity.CENTER_VERTICAL
         historyHeader.setPadding(0, px(16), 0, px(12))
-        historyHeader.addView(label("История поиска", 22f), LinearLayout.LayoutParams(-2, -2))
+        historyHeader.addView(label("История поиска", 22f).apply { gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(-2, px(CHIP_HEIGHT)))
         clearHistory = button(MenuIcons.DELETE, "Очистить") {
             Settings.setString(requireContext(), Settings.SEARCH_HISTORY, "[]")
             showHistory()
