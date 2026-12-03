@@ -53,7 +53,13 @@ object ExtraTorrents {
     }
 
     /** A release called just "The" or "The / ..." is not a film of any name: such rows never reach the list. */
-    private fun junkTitle(title: String) = words(title).none { it.length >= 3 && it !in stopWords }
+    internal fun junkTitle(title: String) = words(title).none { it.length >= 3 && it !in stopWords }
+
+    /**
+     * Drops the rows that name no film at all. Applied inside the worker that runs each source: the screen gets the
+     * lists through onSource before search() returns, so filtering only the return value would never reach it.
+     */
+    internal fun cleanRows(list: List<Torrent>) = list.filter { !junkTitle(it.title) }
 
     /**
      * Asks every extra source at once; one that fails or finds nothing adds nothing to the list.
@@ -85,9 +91,15 @@ object ExtraTorrents {
         val tasks = jobs.map { (source, job) ->
             // each source reports its rows as soon as it answers, so the screen is not empty for a minute
             completion.submit(java.util.concurrent.Callable {
-                source to runCatching { job() }
+                val found = runCatching { job() }
                     .onFailure { android.util.Log.w("LazyTV", "torrent source $source failed: $it") }
                     .getOrDefault(emptyList())
+                // the screen receives this list through onSource below, so junk rows are dropped here, not after the loop
+                val clean = cleanRows(found)
+                if (clean.size != found.size) {
+                    android.util.Log.i("LazyTV", "torrent source $source: dropped ${found.size - clean.size} junk of ${found.size}")
+                }
+                source to clean
             })
         }
         val result = ArrayList<Torrent>()
@@ -105,9 +117,8 @@ object ExtraTorrents {
         } finally {
             pool.shutdownNow()
         }
-        // sources that check the words themselves (Octopus, TorrentKino, NNM, Jackett) pass here too: a row named
-        // just "The" is not a release of any film, whichever index sent it
-        return result.filter { !junkTitle(it.title) }
+        // every list is cleaned in its own worker already; the return value is kept consistent for callers that read it
+        return cleanRows(result)
     }
 
     /** Own Jackett, when the address and key are set in the settings; other sources keep working without it. */

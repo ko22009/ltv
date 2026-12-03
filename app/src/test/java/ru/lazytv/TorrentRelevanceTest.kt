@@ -33,4 +33,20 @@ class TorrentRelevanceTest {
         assertEquals(setOf("the"), ExtraTorrents.wantedWords("The O.C."))
         assertTrue(related("The O C S03E23 The Party Favor 1080p AMZN WEB-DL", "The O.C."))
     }
+
+    @Test
+    fun `a row that names no film is dropped from every source before it reaches the screen`() {
+        // the live junk: a release whose whole title is one stop word, the film file inside it is another movie
+        assertTrue(ExtraTorrents.junkTitle("The"))
+        assertTrue(ExtraTorrents.junkTitle("The / The"))
+        assertTrue(ExtraTorrents.junkTitle("  "))
+        assertFalse(ExtraTorrents.junkTitle("The Favor (1994) [BluRay] [1080p]"))
+        assertFalse(ExtraTorrents.junkTitle("Услуга / The Favor / 1994"))
+
+        val rows = listOf(
+            Torrent("The", "45 MB", 2, 0, "magnet:?xt=urn:btih:aa", "Nyaa"),
+            Torrent("The Favor (1994) [BluRay] [1080p]", "1.2 GB", 3, 1, "magnet:?xt=urn:btih:bb", "YTS"),
+        )
+        assertEquals(listOf("The Favor (1994) [BluRay] [1080p]"), ExtraTorrents.cleanRows(rows).map { it.title })
+    }
 }
