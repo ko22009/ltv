@@ -20,18 +20,50 @@ object ExtraTorrents {
 
     private fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }
 
+    /** Words that say nothing about which film a release is: articles, prepositions, pronouns, both languages in use. */
+    private val stopWords = setOf(
+        "the", "and", "an", "of", "to", "in", "on", "for", "with", "at", "by", "from", "is", "are", "was",
+        "were", "be", "been", "as", "or", "not", "if", "so", "than", "then", "there", "here", "this", "that",
+        "these", "those", "what", "who", "why", "how", "when", "where", "but", "also", "just", "very", "can",
+        "will", "would", "should", "could", "may", "might", "must", "his", "her", "its", "their", "our", "your",
+        "my", "me", "him", "them", "us", "you", "she", "they", "we", "all", "any", "some", "into", "out", "over",
+        // Russian: the trackers are searched by the Russian name too
+        "и", "в", "во", "не", "что", "на", "с", "со", "как", "то", "его", "но", "да", "к", "у", "же", "за", "бы",
+        "по", "от", "из", "о", "об", "или", "для", "при", "над", "под", "без", "до", "после", "это", "этот",
+        "эта", "эти", "тот", "та", "те", "там", "тут", "где", "когда", "если", "чтобы", "ли", "ни", "чем", "кто",
+        "весь", "вся", "все", "они", "мы", "вы", "ты", "он", "она", "оно", "про", "через", "между",
+    )
+
+    /**
+     * The words a release must carry to be about this film: the title without articles and prepositions.
+     * A title of stop-words only ("The O.C." gives "the") leaves nothing to check, so its words stay as they are,
+     * and the caller keeps whatever the sources returned instead of dropping every row.
+     */
+    internal fun wantedWords(title: String): Set<String> {
+        val longer = words(title).filter { it.length >= 3 }.toSet()
+        val meaningful = longer.filter { it !in stopWords }.toSet()
+        return meaningful.ifEmpty { longer }
+    }
+
+    /** True when the release title carries every wanted word; no wanted words means nothing to check. */
+    internal fun relatedTitle(title: String, wanted: Set<String>): Boolean {
+        if (wanted.isEmpty()) return true
+        val have = words(title).toSet()
+        return wanted.all { it in have }
+    }
+
+    /** A release called just "The" or "The / ..." is not a film of any name: such rows never reach the list. */
+    private fun junkTitle(title: String) = words(title).none { it.length >= 3 && it !in stopWords }
+
     /**
      * Asks every extra source at once; one that fails or finds nothing adds nothing to the list.
      * The English indexes get the original title, the Russian tracker (Octopus) gets the Russian one.
      */
     fun search(context: Context, name: String, original: String, onSource: ((String, List<Torrent>) -> Unit)? = null): List<Torrent> {
         val query = words(original).joinToString(" ")
-        val wanted = words(original).filter { it.length >= 3 }.toSet()
-        // the public indexes return loose matches: keep releases whose title carries most of the wanted words
-        fun related(list: List<Torrent>) = list.filter { t ->
-            val have = words(t.title).toSet()
-            wanted.isEmpty() || wanted.count { it in have } * 2 >= wanted.size
-        }
+        val wanted = wantedWords(original)
+        // the public indexes return loose matches: a release must carry the words of the title, not just its "the"
+        fun related(list: List<Torrent>) = list.filter { relatedTitle(it.title, wanted) }
         val jobs = mutableListOf<Pair<String, () -> List<Torrent>>>()
         if (query.isNotBlank()) {
             jobs.add("TPB" to { related(pirateBay(query)) })
@@ -73,7 +105,9 @@ object ExtraTorrents {
         } finally {
             pool.shutdownNow()
         }
-        return result
+        // sources that check the words themselves (Octopus, TorrentKino, NNM, Jackett) pass here too: a row named
+        // just "The" is not a release of any film, whichever index sent it
+        return result.filter { !junkTitle(it.title) }
     }
 
     /** Own Jackett, when the address and key are set in the settings; other sources keep working without it. */
@@ -134,7 +168,7 @@ object ExtraTorrents {
      * with the magnet link, size and seeders, no account needed. Only releases that carry the wanted words are kept.
      */
     private fun jacRed(context: Context, name: String): List<Torrent> {
-        val wanted = words(name).filter { it.length >= 3 }.toSet()
+        val wanted = wantedWords(name)
         val servers = jacRedServers(context)
         val answers = java.util.concurrent.LinkedBlockingQueue<List<Torrent>>()
         servers.forEach { server ->
@@ -151,10 +185,7 @@ object ExtraTorrents {
                 break
             }
         }
-        return found.filter { t ->
-            val have = words(t.title).toSet()
-            wanted.isEmpty() || wanted.count { it in have } * 2 >= wanted.size
-        }.sortedByDescending { it.seeds }.take(200)
+        return found.filter { relatedTitle(it.title, wanted) }.sortedByDescending { it.seeds }.take(200)
     }
 
     private fun jacRedParse(json: String): List<Torrent> {
@@ -199,7 +230,7 @@ object ExtraTorrents {
      * links in plain HTML. The page does not show seeders, so they stay 0.
      */
     private fun octopus(name: String, original: String): List<Torrent> {
-        val wanted = words(name).filter { it.length >= 3 }.toSet()
+        val wanted = wantedWords(name)
         val item = Regex("<div class=\"top__slider_div__item\"[^>]*>\\s*<a href=\"([^\"]+)\">.*?<span>([^<]+)</span>", RegexOption.DOT_MATCHES_ALL)
         mirrors@ for (base in octopusMirrors()) {
             // the site matches the phrase as typed ("Матрица: Воскрешение" finds it, "матрица воскрешение" does not);
@@ -209,8 +240,7 @@ object ExtraTorrents {
                 val html = runCatching { Sources.get("$base/index.php?do=search&subaction=search&story=${Sources.encode(phrase)}") }.getOrNull()
                     ?: continue@mirrors
                 val pages = item.findAll(html).map { it.groupValues[1] to it.groupValues[2] }.filter { (_, title) ->
-                    val have = words(title).toSet()
-                    !check || wanted.isEmpty() || wanted.count { it in have } * 5 >= wanted.size * 3
+                    !check || relatedTitle(title, wanted)
                 }.take(3).toList()
                 if (pages.isNotEmpty()) {
                     return pages.flatMap { (href, _) -> octopusPage(Sources.get(if (href.startsWith("http")) href else base + href)) }
