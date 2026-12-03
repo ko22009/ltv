@@ -31,6 +31,16 @@ import com.bumptech.glide.Glide
 private const val FAVORITES = "★"
 
 /**
+ * How much of the buffer is enough to start playing. The full preload buffer is 32 MB on TorrServe MatriX,
+ * that is 20-30 s of waiting on a TV stick, while the picture needs only a few seconds of lead.
+ * 8 MB is roughly 10-20 s of 1080p playback and TorrServe keeps filling the rest behind the player.
+ */
+private const val EARLY_START_BYTES = 8L * 1000 * 1000
+
+/** Below this download speed (bytes per second, 1 MB/s = 8 Mbit/s) the small buffer may drain: wait for the full one. */
+private const val EARLY_START_MIN_SPEED = 1_000_000.0
+
+/**
  * Torrent search in the LazyMedia layout: the query bar, source chips with counters, rows with the
  * title, original title, source, size and seeds. Picking a row sends it to TorrServe, shows the preload
  * dialog and then starts playback.
@@ -574,7 +584,16 @@ open class TorrentsActivity : Activity() {
                         var ready = System.currentTimeMillis() - started > 60_000
                         if (stat != null) {
                             view.update(stat)
-                            if (stat.preloadSize > 0 && stat.preloaded >= stat.preloadSize) ready = true
+                            // A full buffer is one way to be ready; a part of it is enough while the speed outruns
+                            // playback, and that is the case worth speeding up: the whole 32 MB arrive in 20-30 s.
+                            // Both conditions stay inside the same one-minute cap and the same back-cancel.
+                            val full = stat.preloadSize > 0 && stat.preloaded >= stat.preloadSize
+                            val early = stat.preloaded >= EARLY_START_BYTES && stat.speed >= EARLY_START_MIN_SPEED
+                            if (full || early) ready = true
+                            if (ready) android.util.Log.i("LazyTV", "preload ready: " +
+                                "${System.currentTimeMillis() - started} ms, " +
+                                "${stat.preloaded / 1_000_000} of ${stat.preloadSize / 1_000_000} MB, " +
+                                "${"%.1f".format(stat.speed / 1_000_000)} MB/s, " + (if (full) "full" else "early"))
                         }
                         if (ready) {
                             dialog?.dismiss()
