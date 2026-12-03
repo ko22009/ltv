@@ -31,14 +31,23 @@ import com.bumptech.glide.Glide
 private const val FAVORITES = "★"
 
 /**
- * How much of the buffer is enough to start playing. The full preload buffer is 32 MB on TorrServe MatriX,
- * that is 20-30 s of waiting on a TV stick, while the picture needs only a few seconds of lead.
- * 8 MB is roughly 10-20 s of 1080p playback and TorrServe keeps filling the rest behind the player.
+ * How much of the readahead buffer is enough to start playing. TorrServe counts `preloaded` as the window
+ * ahead of the read position, so its size is the lead in seconds of playback: the measured 12 MB lasted
+ * only 6 s before the picture stopped on a share that delivered 1.3 MB/s, the full 32 MB lasted over a
+ * minute. Half of the default 32 MB buffer is therefore the smallest start that keeps the first half
+ * minute of playback whole.
  */
-private const val EARLY_START_BYTES = 8L * 1000 * 1000
+private const val EARLY_START_BYTES = 16L * 1000 * 1000
 
-/** Below this download speed (bytes per second, 1 MB/s = 8 Mbit/s) the small buffer may drain: wait for the full one. */
+/** Below this download speed (bytes per second, 1 MB/s = 8 Mbit/s) the half buffer may drain: the 75% near-full start is the fallback. */
 private const val EARLY_START_MIN_SPEED = 1_000_000.0
+
+/**
+ * Share of the buffer that starts playback without the speed condition: the player itself spends 7-12 s
+ * showing the first frame (codec probing) and the download keeps filling the buffer all that time, so a
+ * near-complete buffer is full by the moment the picture appears.
+ */
+private const val NEAR_FULL_FRACTION = 0.75
 
 /**
  * Torrent search in the LazyMedia layout: the query bar, source chips with counters, rows with the
@@ -584,16 +593,19 @@ open class TorrentsActivity : Activity() {
                         var ready = System.currentTimeMillis() - started > 60_000
                         if (stat != null) {
                             view.update(stat)
-                            // A full buffer is one way to be ready; a part of it is enough while the speed outruns
-                            // playback, and that is the case worth speeding up: the whole 32 MB arrive in 20-30 s.
-                            // Both conditions stay inside the same one-minute cap and the same back-cancel.
+                            // A full buffer is one way to be ready. Half of it is enough while the speed
+                            // outruns playback; three quarters are enough without the speed check, because
+                            // the player spends 7-12 s on its first frame and the download keeps filling
+                            // the buffer all that time. The one-minute cap and the back-cancel are unchanged.
                             val full = stat.preloadSize > 0 && stat.preloaded >= stat.preloadSize
                             val early = stat.preloaded >= EARLY_START_BYTES && stat.speed >= EARLY_START_MIN_SPEED
-                            if (full || early) ready = true
+                            val near = stat.preloadSize > 0 && stat.preloaded >= stat.preloadSize * NEAR_FULL_FRACTION
+                            if (full || early || near) ready = true
                             if (ready) android.util.Log.i("LazyTV", "preload ready: " +
                                 "${System.currentTimeMillis() - started} ms, " +
                                 "${stat.preloaded / 1_000_000} of ${stat.preloadSize / 1_000_000} MB, " +
-                                "${"%.1f".format(stat.speed / 1_000_000)} MB/s, " + (if (full) "full" else "early"))
+                                "${"%.1f".format(stat.speed / 1_000_000)} MB/s, " +
+                                (if (full) "full" else if (early) "early" else "near"))
                         }
                         if (ready) {
                             dialog?.dismiss()
