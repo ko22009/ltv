@@ -1,6 +1,6 @@
 # Карта модуля торрентов
 
-Ориентир по модулю: где что лежит и за что отвечает. Составлена по коду 2026-12-06,
+Ориентир по модулю: где что лежит и за что отвечает. Составлена по коду 2026-12-07,
 сверена двумя независимыми проходами разведки. При расхождении с кодом правдив код.
 
 ## Ядро (данные и логика)
@@ -17,7 +17,7 @@
 
 ## Экран и UI
 
-- `app/src/main/java/ru/lazytv/TorrentsActivity.kt` — экран поиска: строка запроса, чипы источников со счётчиками, фильтры; цепочка `start()` → magnet → `TorrServe.files()` → `preload()` → `play()` по `streamUrl()`; диагностика «TorrServe не установлен / не отвечает», ввод адреса; режим `TORRENT_CLIENT=external` отдаёт magnet стороннему приложению; `TorrentsPopupActivity` — тот же экран с прямым magnet из закладок.
+- `app/src/main/java/ru/lazytv/TorrentsActivity.kt` — экран поиска: строка запроса, чипы источников со счётчиками, фильтры; цепочка `start()` → magnet → `TorrServe.files()` → `TorrentsActivity.preload()` → `play()` по `streamUrl()`; `TorrentsActivity.preload()` считает буфер готовым при полном заполнении, на 50% при скорости от 2 МБ/с и на 75% без проверки скорости; диагностика «TorrServe не установлен / не отвечает», ввод адреса; режим `TORRENT_CLIENT=external` отдаёт magnet стороннему приложению; `TorrentsPopupActivity` — тот же экран с прямым magnet из закладок.
 - `app/src/main/java/ru/lazytv/TorrentRow.kt` — `torrentRowCard()`: единая карточка раздачи (название, размер, ▲сиды ▼пиры, звёздочка-закладка) для ТВ, телефона и закладок.
 - `app/src/main/res/layout/item_mobile_torrent.xml` — двухстрочный элемент списка для телефона.
 

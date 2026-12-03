@@ -32,20 +32,24 @@ private const val FAVORITES = "★"
 
 /**
  * How much of the readahead buffer is enough to start playing. TorrServe counts `preloaded` as the window
- * ahead of the read position, so its size is the lead in seconds of playback: the measured 12 MB lasted
- * only 6 s before the picture stopped on a share that delivered 1.3 MB/s, the full 32 MB lasted over a
- * minute. Half of the default 32 MB buffer is therefore the smallest start that keeps the first half
- * minute of playback whole.
+ * ahead of the read position, so its size is the lead in seconds of playback: a measured 12 MB lasted only
+ * 6 s before the picture stopped on a share that delivered 1.3 MB/s, while the full 32 MB lasted over a
+ * minute. Half of the buffer is the smallest start that keeps the lead meaningful on a fast share.
  */
-private const val EARLY_START_BYTES = 16L * 1000 * 1000
+private const val EARLY_START_FRACTION = 0.5
 
-/** Below this download speed (bytes per second, 1 MB/s = 8 Mbit/s) the half buffer may drain: the 75% near-full start is the fallback. */
-private const val EARLY_START_MIN_SPEED = 1_000_000.0
+/**
+ * Below this download speed (bytes per second, 1 MB/s = 8 Mbit/s) the half buffer drains: measured playback
+ * ate about 2 MB/s on a 1080p file, so a slower share would stall within seconds of the early start. Such a
+ * share still starts from the 75% near-full branch, which skips the speed check; it does not wait for the
+ * full buffer.
+ */
+private const val EARLY_START_MIN_SPEED = 2_000_000.0
 
 /**
  * Share of the buffer that starts playback without the speed condition: the player itself spends 7-12 s
- * showing the first frame (codec probing) and the download keeps filling the buffer all that time, so a
- * near-complete buffer is full by the moment the picture appears.
+ * showing the first frame (codec probing) and the download keeps filling the buffer all that time, so on a
+ * fast share the rest usually arrives before the picture. A slow share starts here too and may stall.
  */
 private const val NEAR_FULL_FRACTION = 0.75
 
@@ -590,24 +594,34 @@ open class TorrentsActivity : Activity() {
                     val stat = runCatching { TorrServe.stat(applicationContext, hash) }.getOrNull()
                     onUi {
                         if (!preloading || isFinishing) return@onUi
-                        var ready = System.currentTimeMillis() - started > 60_000
-                        if (stat != null) {
-                            view.update(stat)
-                            // A full buffer is one way to be ready. Half of it is enough while the speed
-                            // outruns playback; three quarters are enough without the speed check, because
-                            // the player spends 7-12 s on its first frame and the download keeps filling
-                            // the buffer all that time. The one-minute cap and the back-cancel are unchanged.
-                            val full = stat.preloadSize > 0 && stat.preloaded >= stat.preloadSize
-                            val early = stat.preloaded >= EARLY_START_BYTES && stat.speed >= EARLY_START_MIN_SPEED
-                            val near = stat.preloadSize > 0 && stat.preloaded >= stat.preloadSize * NEAR_FULL_FRACTION
-                            if (full || early || near) ready = true
-                            if (ready) android.util.Log.i("LazyTV", "preload ready: " +
-                                "${System.currentTimeMillis() - started} ms, " +
+                        val elapsed = System.currentTimeMillis() - started
+                        if (stat != null) view.update(stat)
+                        // A full buffer is one way to be ready. Half of it is enough while the speed
+                        // clearly outruns playback (2 MB/s measured consumption); three quarters are
+                        // enough without the speed check, because the player spends 7-12 s on its first
+                        // frame and the download keeps filling the buffer all that time. The one-minute
+                        // cap and the back-cancel are unchanged.
+                        // упрощено: the near-full start skips the speed check; the 2-4 MB/s band is
+                        // unmeasured, so a slower share may stall after the player opens.
+                        val full = stat != null && stat.preloadSize > 0 && stat.preloaded >= stat.preloadSize
+                        val early = stat != null && stat.preloadSize > 0 &&
+                            stat.preloaded >= stat.preloadSize * EARLY_START_FRACTION &&
+                            stat.speed >= EARLY_START_MIN_SPEED
+                        val near = stat != null && stat.preloadSize > 0 &&
+                            stat.preloaded >= stat.preloadSize * NEAR_FULL_FRACTION
+                        val cap = elapsed > 60_000
+                        if (full || early || near || cap) {
+                            val reason = when {
+                                full -> "full"
+                                early -> "early"
+                                near -> "near"
+                                else -> "cap"
+                            }
+                            val detail = if (stat != null)
                                 "${stat.preloaded / 1_000_000} of ${stat.preloadSize / 1_000_000} MB, " +
-                                "${"%.1f".format(stat.speed / 1_000_000)} MB/s, " +
-                                (if (full) "full" else if (early) "early" else "near"))
-                        }
-                        if (ready) {
+                                    "${"%.1f".format(stat.speed / 1_000_000)} MB/s, "
+                            else "no stat, "
+                            android.util.Log.i("LazyTV", "preload ready: $elapsed ms, $detail$reason")
                             dialog?.dismiss()
                             preloading = false
                             play(hash, file, name, source)
