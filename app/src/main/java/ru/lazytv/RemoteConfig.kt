@@ -32,6 +32,9 @@ object RemoteConfig {
         "seasonvar" to listOf("https://seasonvar.ru"),
         "hdrezka" to listOf("https://hdrezka-fly.net", "https://hdrezkavktest.org", "https://rezka.ag", "https://hdrezka-home.tv"),
         "kinovibe" to listOf("https://kinovibe.cc"),
+        "kinogo" to listOf("https://kinogo.org"),
+        // the player embedded in kinogo pages: it answers the signed HLS link
+        "cinemar" to listOf("https://cinemar.cc"),
         "rutube" to listOf("https://rutube.ru"),
         "rutor" to listOf("rutor.info", "rutor.is"),
         "octopus" to listOf("https://045.ultradox.click", "https://ultadox.space"),

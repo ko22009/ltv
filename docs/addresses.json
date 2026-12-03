@@ -17,6 +17,12 @@
     "kinovibe": {
       "base": "https://kinovibe.cc"
     },
+    "kinogo": {
+      "base": "https://kinogo.org"
+    },
+    "cinemar": {
+      "base": "https://cinemar.cc"
+    },
     "rutube": {
       "base": "https://rutube.ru"
     },
