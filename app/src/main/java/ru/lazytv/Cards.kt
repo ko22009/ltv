@@ -93,7 +93,8 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
 
     val poster = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        // a title without a poster shows the dark surface, not a hole that looks like a failed load
+        // a title without a poster shows the dark surface, not a hole that looks like a failed load; the plate is dropped
+        // as soon as a real picture is on the view (showPoster), so a loaded poster costs no fill under itself
         setBackgroundColor(PLATE_FILL)
     }
 
@@ -113,14 +114,32 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
     fun showPoster(path: String?) {
         cancelPoster()
         if (path.isNullOrEmpty()) {
+            plate(true)
             poster.showPoster(null)
             return
         }
         val url = "https://image.tmdb.org/t/p/w500$path"
         if (poster.getTag(R.id.tag_poster_url) == url && poster.drawable != null) {
+            plate(false)
             return
         }
-        poster.showPoster(path, posterSpinner)
+        // the dark surface is here while the picture loads: a card must not flash a hole. Once the picture is on the
+        // view (TMDB posters are opaque JPEGs) the fill under it is only wasted work on every frame.
+        plate(true)
+        poster.showPoster(path, posterSpinner) { loaded -> plate(!loaded) }
+    }
+
+    /** The plate behind the poster, drawn only while there is no picture to cover it. */
+    private fun plate(on: Boolean) {
+        poster.setBackgroundColor(if (on) PLATE_FILL else Color.TRANSPARENT)
+    }
+
+    // The plate of the whole card. A normal card needs none: the poster and the info plate cover it completely, so the
+    // fill would be painted under them on every frame for nothing. A watched card is drawn at 0.3 alpha, its children
+    // let the page through and the card would read darker than before, so only that state gets the fill back.
+    private val cardPlate = GradientDrawable().apply {
+        setColor(PLATE_FILL)
+        cornerRadius = px(TITLE_CARD_RADIUS).toFloat()
     }
 
     /** The "watched" mark in the corner of the poster: a bright tick on a dark disc, it is never dimmed. */
@@ -258,10 +277,14 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
             })
         }, LayoutParams(-1, px(TITLE_POSTER_HEIGHT)))
         addView(info, LayoutParams(-1, px(TITLE_INFO_HEIGHT)))
-        // a solid background gives the card an outline, so the focus shadow below has a shape to be cast from
-        background = GradientDrawable().apply {
-            setColor(PLATE_FILL)
-            cornerRadius = px(TITLE_CARD_RADIUS).toFloat()
+        // the card's rounded shape: it is what the poster and the plate are clipped by. A filled plate would be painted
+        // over by both of them (they cover the whole card) and cost one more draw op per card on every frame, so only
+        // the outline is set, not a background. The focus frame and its glow are drawn by hand (dispatchDraw, the grid).
+        outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                if (view.width <= 0 || view.height <= 0) return
+                outline.setRoundRect(0, 0, view.width, view.height, px(TITLE_CARD_RADIUS).toFloat())
+            }
         }
         clipToOutline = true
     }
@@ -322,6 +345,8 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
 
     private fun applyWatched(title: Title) {
         watched = Watched.has(context, title)
+        // the dimmed card keeps the plate behind it, so its 0.3 alpha mixes with the same surface as before
+        background = if (watched) cardPlate else null
         dim(if (isFocused) focusAlpha() else restAlpha(), false)
         badge.visibility = if (watched) View.VISIBLE else View.GONE
     }

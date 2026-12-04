@@ -146,11 +146,14 @@ fun ImageView.showPoster(
     size: String = "w500",
     stub: Int = R.drawable.no_poster,
     retryCount: Int = 0,
+    // true when a real picture is on the view, false when only the stub stands there: the card drops its plate under a real one
+    onSettled: ((Boolean) -> Unit)? = null,
 ) {
     cancelPosterLoad(spinner)
     val url = if (path.isNullOrEmpty()) "" else "https://image.tmdb.org/t/p/$size$path"
     if (url.isNotEmpty() && getTag(R.id.tag_poster_url) == url && drawable != null) {
         spinner?.visibility = View.GONE
+        onSettled?.invoke(true)
         return
     }
     val glide = com.bumptech.glide.Glide.with(context)
@@ -161,6 +164,7 @@ fun ImageView.showPoster(
         setTag(R.id.tag_poster_url, null)
         spinner?.visibility = View.GONE
         setImageResource(stub)
+        onSettled?.invoke(false)
         return
     }
     var networkStarted = 0L
@@ -175,7 +179,7 @@ fun ImageView.showPoster(
                 val nextRetry = retryCount + 1
                 val retryTask = Runnable {
                     setTag(R.id.tag_retry_task, null)
-                    showPoster(path, spinner, size, stub, nextRetry)
+                    showPoster(path, spinner, size, stub, nextRetry, onSettled)
                 }
                 setTag(R.id.tag_retry_task, retryTask)
                 postDelayed(retryTask, 1200L * nextRetry)
@@ -183,6 +187,7 @@ fun ImageView.showPoster(
                 failedPosters[path] = System.currentTimeMillis()
                 // only the last failure ends with the stub; while a retry is coming the plate stays empty, so the stub does not flash
                 setImageResource(stub)
+                onSettled?.invoke(false)
             }
             return true
         }
@@ -192,6 +197,7 @@ fun ImageView.showPoster(
             setTag(R.id.tag_poster_url, url)
             failedPosters.remove(path)
             android.util.Log.i("LazyTV", "poster $path: $dataSource, ${System.currentTimeMillis() - networkStarted} ms")
+            onSettled?.invoke(true)
             return false
         }
     }
