@@ -146,9 +146,10 @@ class FavoritesPageFragment : Fragment() {
         }
         titles = Favorites.all(ctx).filter { b -> unfinished.none { it.id == b.id && it.tv == b.tv } && !Watched.has(ctx, b) }
         val episodes = EpisodeState.favorites(ctx)
-        // torrents saved from a film card stand among the films, as cards with the mark "ТОРРЕНТ"
-        val torrentCards = FavoriteTorrents.cards(ctx)
-        if (titles.isEmpty() && torrentCards.isEmpty() && episodes.isEmpty() && unfinished.isEmpty() && seenTitles.isEmpty()) {
+        // torrents saved from a film card stand among the films, one card per film: the releases of one film differ by
+        // their btih hash, so a card each drew the same film three times (a bookmark and two releases)
+        val savedFilms = FavoriteTorrents.films(ctx)
+        if (titles.isEmpty() && savedFilms.isEmpty() && episodes.isEmpty() && unfinished.isEmpty() && seenTitles.isEmpty()) {
             content.addView(TextView(ctx).apply {
                 text = "Пока пусто. Добавляйте кнопкой «Закладки» в карточке или «Добавить в избранное» у серии"
                 setTextColor(TEXT_MUTED)
@@ -191,33 +192,14 @@ class FavoritesPageFragment : Fragment() {
                 continueCards.add(holder.view)
                 holder.view
             }, pad, pitch)
-            if (titles.isNotEmpty() || torrentCards.isNotEmpty()) addHeader("Закладки", pad, scale)
+            if (titles.isNotEmpty() || savedFilms.isNotEmpty()) addHeader("Закладки", pad, scale)
         }
-        if (titles.isNotEmpty() || torrentCards.isNotEmpty()) {
-            val titleCount = titles.size
-            val views = titles.mapIndexed { index, title ->
+        if (titles.isNotEmpty() || savedFilms.isNotEmpty()) {
+            bookmarkEntries = cardsOf(titles, savedFilms)
+            val views = bookmarkEntries.mapIndexed { index, entry ->
                 val holder = cardPresenter.onCreateViewHolder(content)
                 titleHolders.add(holder)
-                bindBookmark(holder, title, index)
-                bookmarkCards.add(holder.view)
-                holder.view
-            } + torrentCards.mapIndexed { index, (torrent, film) ->
-                val holder = cardPresenter.onCreateViewHolder(content)
-                cardPresenter.onBindViewHolder(holder, film)
-                holder.view.setOnClickListener {
-                    // a saved torrent goes straight to the preload, no new search
-                    startActivity(
-                        Intent(ctx, TorrentsPopupActivity::class.java).putExtra("name", torrent.title)
-                            .putExtra("magnet", torrent.magnet).putExtra("size", torrent.size).putExtra("seeds", torrent.seeds)
-                            .putExtra("leeches", torrent.leeches).putExtra("source", torrent.source)
-                    )
-                }
-                holder.view.setOnLongClickListener {
-                    removeCard(bookmarkCards, titleCount + index, "Убрано из закладок") {
-                        FavoriteTorrents.toggle(ctx, torrent, film)
-                    }
-                    true
-                }
+                bindBookmark(holder, entry, index)
                 bookmarkCards.add(holder.view)
                 holder.view
             }
@@ -294,18 +276,88 @@ class FavoritesPageFragment : Fragment() {
         })
     }
 
-    /** A bookmarked film: a tap opens the card, a holding of OK takes it out of the bookmarks. */
-    private fun bindBookmark(holder: Presenter.ViewHolder, title: Title, index: Int) {
-        cardPresenter.onBindViewHolder(holder, title)
+    /** A card of the bookmarks grid: the film and the releases saved under it (none for a plain bookmark). */
+    private class BookmarkEntry(val title: Title, val torrents: List<Torrent>)
+
+    /** The cards of the grid in the order they are drawn: re-bound in place when a missing poster arrives. */
+    private var bookmarkEntries = listOf<BookmarkEntry>()
+
+    /** One card per film: the bookmarked films first (in their order), then the films known only by their saved releases. */
+    private fun cardsOf(titles: List<Title>, saved: List<SavedFilm>): List<BookmarkEntry> {
+        val byFilm = saved.associateBy { it.film.favoriteKey() }
+        val bookmarked = titles.map { entry(it, byFilm[it.favoriteKey()]?.torrents.orEmpty()) }
+        val rest = saved.filter { s -> titles.none { it.favoriteKey() == s.film.favoriteKey() } }
+            .map { entry(it.film, it.torrents) }
+        return bookmarked + rest
+    }
+
+    /** The card of the film: with saved releases it wears the mark "ТОРРЕНТ" and the counter of them. */
+    private fun entry(film: Title, torrents: List<Torrent>) = BookmarkEntry(
+        if (torrents.isEmpty()) film else film.copy(
+            torrentKey = torrents.first().identity(),
+            torrentCount = torrents.size,
+        ),
+        torrents,
+    )
+
+    /**
+     * A bookmarked film: a tap opens the card, or (with saved releases) the preload of the only release or a choice of
+     * them; a holding of OK takes the releases out and, without releases, the film itself.
+     */
+    private fun bindBookmark(holder: Presenter.ViewHolder, entry: BookmarkEntry, index: Int) {
+        cardPresenter.onBindViewHolder(holder, entry.title)
         holder.view.setOnClickListener {
-            startActivity(Intent(requireContext(), DetailsActivity::class.java).putExtras(title.toExtras()))
+            when {
+                entry.torrents.isEmpty() -> startActivity(Intent(requireContext(), DetailsActivity::class.java).putExtras(entry.title.toExtras()))
+                entry.torrents.size == 1 -> openTorrent(entry.torrents.first())
+                else -> chooseTorrent(entry.title, entry.torrents)
+            }
         }
         holder.view.setOnLongClickListener {
             removeCard(bookmarkCards, index, "Убрано из закладок") {
-                Favorites.set(requireContext(), title, null)
+                val ctx = requireContext()
+                entry.torrents.forEach { FavoriteTorrents.toggle(ctx, it) }
+                // a film that was bookmarked keeps its plain card: only its releases are gone
+                if (entry.torrents.isEmpty()) Favorites.set(ctx, entry.title, null)
             }
             true
         }
+    }
+
+    /** A saved release goes straight to the preload, no new search. */
+    private fun openTorrent(torrent: Torrent) {
+        val ctx = requireContext()
+        startActivity(
+            Intent(ctx, TorrentsPopupActivity::class.java).putExtra("name", torrent.title)
+                .putExtra("magnet", torrent.magnet).putExtra("size", torrent.size).putExtra("seeds", torrent.seeds)
+                .putExtra("leeches", torrent.leeches).putExtra("source", torrent.source)
+        )
+    }
+
+    /** The choice between the releases of one film: the rows of the torrents screen, a tap opens the preload of that release. */
+    private fun chooseTorrent(film: Title, torrents: List<Torrent>) {
+        val ctx = requireContext()
+        val rows = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        var dialog: android.app.Dialog? = null
+        var first: View? = null
+        torrents.forEach { torrent ->
+            val card = torrentRowCard(ctx, torrent, marked = true)
+            // the row is the card of the torrents list; here it is one of the dialog's choices, so it takes the focus itself
+            card.isFocusable = true
+            card.isFocusableInTouchMode = true
+            card.isClickable = true
+            card.setOnFocusChangeListener { _, focused -> card.isSelected = focused }
+            card.setOnClickListener {
+                dialog?.dismiss()
+                openTorrent(torrent)
+            }
+            rows.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (3 * resources.displayMetrics.density).toInt() })
+            if (first == null) first = card
+        }
+        dialog = showMessage(
+            requireActivity(), film.name, content = rows,
+            buttons = listOf(DialogButton("Отмена")), initialFocus = first,
+        )
     }
 
     /** Kept over redraws: the list stays open if the user opened it. */
@@ -411,9 +463,18 @@ class FavoritesPageFragment : Fragment() {
             val fixed = Favorites.withPosters(app, asked)
             activity?.runOnUiThread {
                 if (!isAdded || titles !== asked || fixed == asked) return@runOnUiThread
+                // the torrent cards keep the films they were drawn with: an index in [titles] does not match a card of the grid
+                val next = bookmarkEntries.toMutableList()
                 fixed.forEachIndexed { i, t ->
-                    if (i < titleHolders.size && asked[i] != t) bindBookmark(titleHolders[i], t, i)
+                    val at = next.indexOfFirst { it.title.id == asked[i].id && it.title.tv == asked[i].tv }
+                    if (at < 0 || at >= titleHolders.size) return@forEachIndexed
+                    val was = next[at]
+                    next[at] = BookmarkEntry(
+                        t.copy(torrentKey = was.title.torrentKey, torrentCount = was.title.torrentCount), was.torrents,
+                    )
+                    bindBookmark(titleHolders[at], next[at], at)
                 }
+                bookmarkEntries = next
                 titles = fixed
                 // the new records are in the preferences: the page must not take them for a change and redraw
                 signature = state()

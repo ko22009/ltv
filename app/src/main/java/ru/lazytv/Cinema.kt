@@ -63,8 +63,15 @@ object Cinema {
         else -> null
     }
 
-    /** The mark of a card: "ТОРРЕНТ" on a saved torrent, otherwise the cinema mark of the film. */
-    fun caption(title: Title): String? = if (title.torrentKey.isNotEmpty()) "ТОРРЕНТ" else caption(title.id, title.tv)
+    /**
+     * The mark of a card: "ТОРРЕНТ" on a saved torrent, otherwise the cinema mark of the film. A card that stands for
+     * several saved releases of one film (the TV bookmarks) carries the counter: "ТОРРЕНТ ×2".
+     */
+    fun caption(title: Title): String? = when {
+        title.torrentKey.isEmpty() -> caption(title.id, title.tv)
+        title.torrentCount > 1 -> "ТОРРЕНТ ×${title.torrentCount}"
+        else -> "ТОРРЕНТ"
+    }
 
     private fun refreshIfStale(context: Context) {
         if (refreshing || System.currentTimeMillis() - loadedAt < TTL_MS) return
