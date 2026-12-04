@@ -18,6 +18,8 @@ data class Title(
     val backdrop: String? = null,
     /** Set only on the card of a saved torrent (the identity of the torrent): it wears the mark "ТОРРЕНТ" and opens the preload. */
     val torrentKey: String = "",
+    /** How many releases of the film are saved: the mark of a collapsed card reads "ТОРРЕНТ ×N" ([Cinema.caption]). */
+    val torrentCount: Int = 0,
 )
 
 /** A list or a service category: what to ask TMDB for. */
