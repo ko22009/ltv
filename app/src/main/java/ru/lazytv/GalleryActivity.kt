@@ -101,10 +101,16 @@ class GalleryActivity : Activity() {
         counterView = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f * scale)
             setTextColor(Color.WHITE)
+            // the count is not known yet: a grey bar of the counter's own height stands in its place (the same stub look
+            // as the lines of the title card), so the plate shows no empty line and does not grow when the number comes
+            background = android.graphics.drawable.InsetDrawable(
+                GradientDrawable().apply { setColor(PLATE_FILL); cornerRadius = dp(SMALL_RADIUS.toInt()).toFloat() },
+                0, dp(3), 0, dp(3),
+            )
         }
         // the widths are taken from the text, not from the parent: a matching width collapses the plate to the counter
         titleBox.addView(titleView, LinearLayout.LayoutParams(-2, -2))
-        titleBox.addView(counterView, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
+        titleBox.addView(counterView, LinearLayout.LayoutParams(dp(64), -2).apply { topMargin = dp(4) })
 
         header.addView(backBtn, LinearLayout.LayoutParams(dp(56), dp(56)))
         header.addView(titleBox, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(16) })
@@ -330,6 +336,7 @@ class GalleryActivity : Activity() {
             emptyView.visibility = View.VISIBLE
             mainImage.setImageDrawable(null)
             counterView.text = ""
+            counterKnown()
             backBtn.requestFocus()
             return
         }
@@ -337,6 +344,17 @@ class GalleryActivity : Activity() {
         selectedIndex = 0
         showImage(selectedIndex)
         root.requestFocus()
+    }
+
+    /** True while the counter line still wears its grey stub: the number of covers has not come yet. */
+    private var counterStubbed = true
+
+    /** The number of covers is in: the grey stub goes, the line keeps its height and place in the plate. */
+    private fun counterKnown() {
+        if (!counterStubbed) return
+        counterStubbed = false
+        counterView.background = null
+        counterView.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) }
     }
 
     private var imageSpinnerTask: Runnable? = null
@@ -364,6 +382,7 @@ class GalleryActivity : Activity() {
         val path = backdrops[index]
 
         counterView.text = "${index + 1} из ${backdrops.size}"
+        counterKnown()
         updatePhoneChrome()
 
         val prev = mainImage.drawable
