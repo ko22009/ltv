@@ -159,9 +159,9 @@ class FavoritesPageFragment : Fragment() {
             return
         }
 
-        // the same spread as the grid of the catalog: five columns over the full page, the last card on the right edge
+        // the same spread as the grid of the catalog: six columns over the full page, the last card on the right edge
         val gridWidth = scroll.width - pad - (48 * scale).toInt()
-        val pitch = ((gridWidth - tvCardWidth(scale)).toFloat() / 4).roundToInt()
+        val pitch = ((gridWidth - tvCardWidth(scale)).toFloat() / 5).roundToInt()
         // the remote has no obvious "remove": the same rule as on the phone, where the holding is written on the block
         content.addView(TextView(ctx).apply {
             text = "Удерживайте OK, чтобы убрать из списка"
@@ -415,7 +415,7 @@ class FavoritesPageFragment : Fragment() {
     }
 
     /** Lays the views out in rows of [perRow] (five by default), each in a cell of the grid pitch. */
-    private fun addGrid(views: List<View>, pad: Int, pitch: Int, perRow: Int = 5, target: LinearLayout = content) {
+    private fun addGrid(views: List<View>, pad: Int, pitch: Int, perRow: Int = 6, target: LinearLayout = content) {
         // the first row of a block brings its heading into view only when the heading is above the shown part: a page that fits is not moved
         val anchor = lastHeader
         views.chunked(perRow).forEachIndexed { rowIndex, chunk ->

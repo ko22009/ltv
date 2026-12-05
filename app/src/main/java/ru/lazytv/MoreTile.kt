@@ -71,8 +71,8 @@ class MoreTilePresenter(private val cardScale: Float = CARD_SCALE) : Presenter()
         tile.isFocusableInTouchMode = true
         tile.layoutParams = ViewGroup.MarginLayoutParams(px(240f), px(TITLE_POSTER_HEIGHT) + px(TITLE_INFO_HEIGHT)).apply {
             rightMargin = px(17f)
-            topMargin = px(12f)
-            bottomMargin = px(12f)
+            topMargin = px(8f)
+            bottomMargin = px(8f)
         }
         // the focused tile has the colour of the focused item of the left menu (#0F766E) and a white icon
         fun plate(color: Int) = GradientDrawable().apply {

@@ -23,7 +23,12 @@ const val TITLE_INFO_HEIGHT = 100f
 const val TITLE_CARD_RADIUS = 12f
 /** The small radius: buttons, chips, thin bars, skeletons, small plates over a picture (the only other corner size besides [TITLE_CARD_RADIUS]). */
 const val SMALL_RADIUS = 6f
-const val CARD_SCALE = 0.82f
+/**
+ * Scale of the whole card (poster, plate, text and the cell): 0.74 gives six cards a row and keeps two rows on a 16:9 TV
+ * screen with room for the focus glow. At 0.82 the pair was taller than the screen, and the move to the lower row cut
+ * the upper one at the top edge.
+ */
+const val CARD_SCALE = 0.74f
 
 /** Card scale for a phone grid of [columns] columns: the card (240 units wide) fills its cell of the 480-unit screen, so nothing is clipped at the right. */
 fun mobileCardScale(columns: Int) = ((480f - 32f) / columns - 6f) / 240f
@@ -48,8 +53,8 @@ class SkeletonCardView(context: Context, scale: Float, posterHeight: Float = TIT
         isFocusable = false
         layoutParams = LayoutParams((240 * scale).toInt(), LayoutParams.WRAP_CONTENT).apply {
             rightMargin = (17 * scale).toInt()
-            topMargin = (12 * scale).toInt()
-            bottomMargin = (12 * scale).toInt()
+            topMargin = (8 * scale).toInt()
+            bottomMargin = (8 * scale).toInt()
         }
         background = GradientDrawable().apply {
             setColor(PLATE_FILL)
@@ -64,13 +69,56 @@ class SkeletonCardView(context: Context, scale: Float, posterHeight: Float = TIT
 
     override fun dispatchDraw(canvas: android.graphics.Canvas) {
         super.dispatchDraw(canvas)
-        val band = width * 0.6f
-        val left = -band + (width + band) * phase
-        bandPaint.shader = android.graphics.LinearGradient(
-            left, 0f, left + band, 0f,
-            intArrayOf(0x00FFFFFF, 0x26FFFFFF, 0x00FFFFFF), null, android.graphics.Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bandPaint)
+        drawSkeletonBand(canvas, bandPaint, width, height, phase)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        sweep.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        sweep.cancel()
+        super.onDetachedFromWindow()
+    }
+}
+
+/** The running light band of a skeleton: one look for a card and for a backdrop, only the size differs. */
+private fun drawSkeletonBand(
+    canvas: android.graphics.Canvas, paint: android.graphics.Paint, width: Int, height: Int, phase: Float,
+) {
+    if (width <= 0 || height <= 0) return
+    val band = width * 0.6f
+    val left = -band + (width + band) * phase
+    paint.shader = android.graphics.LinearGradient(
+        left, 0f, left + band, 0f,
+        intArrayOf(0x00FFFFFF, 0x26FFFFFF, 0x00FFFFFF), null, android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+}
+
+/**
+ * The grey plate with the same running band as a skeleton card: it fills the place of a picture that is still on the
+ * way (the film's backdrop on the card screen). The caller shows it after a short delay, so a cached picture never
+ * flashes it, and hides it on the error as well: the plain stub is the error state, not an endless loader.
+ */
+class SkeletonBackdrop(context: Context) : View(context) {
+    private var phase = 0f
+    private val sweep = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1400
+        repeatCount = android.animation.ValueAnimator.INFINITE
+        interpolator = android.view.animation.LinearInterpolator()
+        addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+    }
+    private val bandPaint = android.graphics.Paint()
+
+    init {
+        background = GradientDrawable().apply { setColor(PLATE_FILL) }
+    }
+
+    override fun dispatchDraw(canvas: android.graphics.Canvas) {
+        super.dispatchDraw(canvas)
+        drawSkeletonBand(canvas, bandPaint, width, height, phase)
     }
 
     override fun onAttachedToWindow() {
@@ -249,11 +297,11 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         isFocusable = true
         isFocusableInTouchMode = true
         // the gap goes on the right: the first card then starts exactly under the row caption
-        // vertical room so the enlarged focused card does not touch the row caption above it
+        // small vertical room for the focus glow, so the rows stay close together
         layoutParams = LayoutParams(px(240f), LayoutParams.WRAP_CONTENT).apply {
             rightMargin = px(17f)
-            topMargin = px(12f)
-            bottomMargin = px(12f)
+            topMargin = px(8f)
+            bottomMargin = px(8f)
         }
         addView(android.widget.FrameLayout(context).apply {
             addView(poster, android.widget.FrameLayout.LayoutParams(-1, -1))
@@ -431,7 +479,7 @@ fun titleCardGrid(
     scale: Float,
     list: ItemList,
     columns: Int,
-    spacing: Int = (6 * scale).toInt(),
+    spacing: Int = (4 * scale).toInt(),
     titleCards: Boolean = true,
     // room for the glow under the last row; a page without bottom margins passes 0 and the cards reach its edge
     bottom: Int = (GRID_EDGE_BOTTOM * scale).toInt(),
@@ -534,6 +582,8 @@ fun CardGridView.scrollHeaderAway(header: View) {
     // or of the header itself is included
     var height = 0
     fun hiddenDistance() = header.bottom.coerceAtLeast(height)
+    // the grid finishes hiding the header on a move to a lower row (CardGridView.fitIntoView)
+    fun rememberHidden() { scrollHeaderHidden = hiddenDistance() }
     // the place of the first row is taken from its layout, not from a sum of the scroll steps: the list is also moved by a
     // layout (a restored page, new cards, a new height of the header), and the sum then differs from the real place, so
     // the header stayed half over the cards
@@ -548,6 +598,7 @@ fun CardGridView.scrollHeaderAway(header: View) {
             else -> (paddingTop - (manager?.getDecoratedTop(first) ?: first.top)).coerceAtLeast(0)
         }
         header.translationY = -offset.coerceIn(0, hiddenDistance()).toFloat()
+        rememberHidden()
     }
     // the header is measured before the first layout: changing the grid's padding after it moves the list and the cards
     // jump under the header. A page that is already laid out gives the width, so wrapped text is measured at its height.
@@ -559,11 +610,13 @@ fun CardGridView.scrollHeaderAway(header: View) {
         android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
     )
     height = header.measuredHeight
+    scrollHeaderHidden = height
     if (height > 0) setPadding(paddingLeft, gridTop + height, paddingRight, paddingBottom)
     header.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
         val fresh = bottom - top
         if (fresh == height) return@addOnLayoutChangeListener
         height = fresh
+        scrollHeaderHidden = fresh
         // outside the layout pass: a requestLayout inside it would be dropped
         post {
             // the header has just changed its height (the search history or the line of the filters has appeared): while

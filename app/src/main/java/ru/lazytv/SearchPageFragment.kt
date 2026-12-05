@@ -525,7 +525,6 @@ class SearchPageFragment : Fragment() {
 
     private companion object {
         // the same grid as the "show all" page of a row
-        const val COLUMNS = 5
-        const val CARD_SCALE = 0.82f
+        const val COLUMNS = 6
     }
 }

@@ -136,6 +136,8 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     var stayWhenShown = false
     /** The header that goes away with the scroll ([scrollHeaderAway]): the first row brings it back. */
     internal var scrollHeader: View? = null
+    /** How far the header goes away ([scrollHeaderAway]): the grid finishes hiding it on a move to a lower row. */
+    internal var scrollHeaderHidden = 0
     private var chosen = 0
     /** The card the smooth move is going to: the arrows count from it until the move ends and the card takes the focus. */
     private var pendingFocus = RecyclerView.NO_POSITION
@@ -149,6 +151,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             scrollToPosition(value)
         }
 
+    /** A row correction of the grid ([fitIntoView]) is on its way: a repeated one would restart the same slide halfway. */
+    private var correcting = false
+
     init {
         layoutManager = object : GridLayoutManager(context, columns) {
             // RecyclerView asks its layout manager (not its own method) where to scroll for a focused card; the stock amount
@@ -161,6 +166,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
                 // padding (the place of the page header), so a side step after a vertical move slid the whole list by the
                 // header's height under the cursor; the row must stay where the vertical move left it
                 if (shownOnScreen(child)) return false
+                // a page with a header that goes away fits the card itself, in one move together with the header and the
+                // row border (CardGridView.fitIntoView); a stock move of its own would restart the slide halfway
+                if (!immediate && scrollHeader != null) return true
                 return super.requestChildRectangleOnScreen(parent, child, rect, immediate, focusedChildVisible)
             }
         }
@@ -176,6 +184,7 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         addOnScrollListener(object : OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (newState != SCROLL_STATE_IDLE) return
+                correcting = false
                 // the smooth move to the next row has ended: the card it was going to takes the focus
                 if (pendingFocus != RecyclerView.NO_POSITION) {
                     focusPending()
@@ -183,7 +192,7 @@ open class CardGridView(context: Context, private val columns: Int, private val 
                 }
                 if (peekPosted) return
                 peekPosted = true
-                post { peekPosted = false; hideNextRowPeek() }
+                post { peekPosted = false; hideNextRowPeek(); snapRowTop() }
             }
         })
         addItemDecoration(object : ItemDecoration() {
@@ -208,16 +217,54 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         // a hidden page (the menu is open) keeps its place: nothing is moved under the owner's back
         if (!isShown) return
         if (childCount == 0) return
+        val manager = layoutManager ?: return
         val last = getChildAt(childCount - 1) ?: return
         // the edge of the cell, not of the card: the item decoration adds the half-gap, and the stock layout puts the
         // cells on the screen by the same line; counting the raw top would leave the list 4 px off that line
-        val peek = height - paddingBottom - (layoutManager?.getDecoratedTop(last) ?: last.top)
-        if (peek in 1..MAX_PEEK) scrollBy(0, -peek)
+        val peek = height - paddingBottom - manager.getDecoratedTop(last)
+        if (peek !in 1..MAX_PEEK) return
+        // hiding the next strip moves the rows down: the row above must not come into view over the first whole row
+        val firstWhole = firstWholeRowPosition()
+        if (firstWhole != RecyclerView.NO_POSITION) {
+            val above = manager.findViewByPosition(firstWhole - columns)
+            if (above != null && manager.getDecoratedBottom(above) + peek > 0) return
+        }
+        scrollBy(0, -peek)
     }
 
     /** The strip of the next row is hidden once the page is shown again: a hidden page kept its place untouched. */
     fun settleAfterShow() {
-        post { hideNextRowPeek() }
+        post { hideNextRowPeek(); snapRowTop() }
+    }
+
+    /**
+     * A stop between rows leaves the lower edge of the row above over the first whole row: a narrow line at the top edge.
+     * The grid snaps to the row border, so the page opens on a whole card, and the room goes under the last row instead.
+     */
+    private fun snapRowTop() {
+        if (!isShown || childCount == 0 || scrollState != SCROLL_STATE_IDLE) return
+        val manager = layoutManager ?: return
+        val firstWhole = firstWholeRowPosition()
+        if (firstWhole == RecyclerView.NO_POSITION) return
+        // the row above is not on the screen: there is no strip to take away
+        val above = manager.findViewByPosition(firstWhole - columns) ?: return
+        // the card's own edge, not the cell's: the cell's lower gap is empty and its few pixels at the top edge are not seen
+        val strip = above.bottom
+        if (strip !in 1..MAX_PEEK) return
+        // a smooth correction, not an instant jump: on a row change the eye reads one move, not a move and a twitch
+        smoothScrollBy(0, strip)
+    }
+
+    /** The adapter position of the first row standing whole on the screen (the cells' edges, as the stock layout). */
+    private fun firstWholeRowPosition(): Int {
+        val manager = layoutManager ?: return RecyclerView.NO_POSITION
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) ?: continue
+            val position = getChildAdapterPosition(child)
+            if (position == RecyclerView.NO_POSITION || position % columns != 0) continue
+            if (manager.getDecoratedTop(child) >= 0) return position
+        }
+        return RecyclerView.NO_POSITION
     }
 
     /**
@@ -279,7 +326,10 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         warmPosted = true
         post {
             warmPosted = false
-            if (scrollState == SCROLL_STATE_IDLE) warmRow()
+            if (scrollState == SCROLL_STATE_IDLE) {
+                warmRow()
+                snapRowTop()
+            }
         }
     }
 
@@ -314,17 +364,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         // the frame and the glow are drawn over the neighbours: the whole grid is repainted on a change of the focus card,
         // otherwise the halo of the card that just lost the focus stays on the edge of its neighbour
         invalidate()
+        // the page returns to its top when the focus is back on the first row, and hides its header below: both parts of
+        // the same move are counted in fitIntoView, so a row change is one slide, not a slide and a correction after it
         fitIntoView(child)
-        // back on the first row the header is still hidden by the scroll: the page returns to its top, or the owner would
-        // look at the cards with no way to see the name and the buttons above them
-        if (scrollHeader != null && position in 0 until columns) {
-            val first = layoutManager?.findViewByPosition(0)
-            // the first card stands at the grid's top padding when the page is at rest; above that the header is hidden.
-            // The cell's edge is compared, as follow() and the header listener (Cards.kt) do: the raw top is half a gap
-            // lower, and the page would stop 4 px short of its top
-            val shift = (first?.let { layoutManager?.getDecoratedTop(it) } ?: paddingTop) - paddingTop
-            if (shift < 0) post { smoothScrollBy(0, shift) }
-        }
     }
 
     /**
@@ -336,19 +378,48 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         if (child.parent !== this) return
         post {
             if (child.parent !== this || !child.hasFocus()) return@post
+            // a correction that is already on its way ends on the same row border: a second smooth move would restart the
+            // slide in the middle and read as a twitch. A stock move of the list (a row brought in by smoothScrollToPosition)
+            // is finished by this correction, so only our own move is waited for
+            if (correcting && scrollState != SCROLL_STATE_IDLE) return@post
             // the edge of the cell, not of the card: the half-gap decoration is a part of the row, and the stock layout
             // puts rows on the screen by this line. Comparing the raw card here left the list 4 px off the stock line,
             // and the next focus move (left or right) pulled it back
-            val manager = layoutManager
-            val top = manager?.getDecoratedTop(child) ?: child.top
-            val bottom = manager?.getDecoratedBottom(child) ?: child.bottom
+            val manager = layoutManager ?: return@post
+            val position = getChildAdapterPosition(child)
+            val top = manager.getDecoratedTop(child)
+            val bottom = manager.getDecoratedBottom(child)
             val limit = height - paddingBottom
-            val shift = when {
+            var shift = when {
                 top < 0 -> top
                 bottom > limit -> bottom - limit
                 else -> 0
             }
-            if (shift != 0) smoothScrollBy(0, shift)
+            val first = if (scrollHeader != null) manager.findViewByPosition(0) else null
+            if (first != null && position >= 0) {
+                // the page header goes away with the scroll:
+                if (position < columns) {
+                    // back on the first row the page returns to its top, the header is shown again. The list's own offset
+                    // counts the header padding and the card's margins, so the rows land exactly where a new page has them;
+                    // a sum of the decorated edges stops a few pixels above that place
+                    shift = minOf(shift, -computeVerticalScrollOffset())
+                } else {
+                    // a move to a row below the first finishes its hiding, so the cut title of a half-hidden header does
+                    // not stay at the top edge above the rows
+                    val offset = paddingTop - manager.getDecoratedTop(first)
+                    if (scrollHeaderHidden > 0 && offset in 0 until scrollHeaderHidden) shift += scrollHeaderHidden - offset
+                    // and the same move takes the row above wholly off the top edge: the two rows still fit, so it keeps
+                    // the focused card whole, and a separate snap after the move read as a second twitch on a row change
+                    if (shift > 0) {
+                        val above = manager.findViewByPosition(position - position % columns - columns)
+                        if (above != null) shift = maxOf(shift, above.bottom)
+                    }
+                }
+            }
+            if (shift != 0) {
+                correcting = true
+                smoothScrollBy(0, shift)
+            } else snapRowTop()
         }
     }
 
@@ -394,14 +465,20 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             if (row < (count - 1) / columns) moveTo(minOf(from + columns, count - 1), smooth = true)
             return true
         }
-        // up while a smooth move down is still on its way (or the slide it left is settling): the move is dropped before
-        // the platform looks for the card above, or the new target would fail the check in requestChildFocus and the
-        // focus would be thrown back down
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && hasFocus() &&
-            (pendingFocus != RecyclerView.NO_POSITION || scrollState == SCROLL_STATE_SETTLING)
-        ) {
-            pendingFocus = RecyclerView.NO_POSITION
-            stopScroll()
+        // up walks by hand, one row at a time, like down: the row above is often not made yet (or is recycled in the
+        // middle of the platform's own scroll), and the platform search then scrolls the grid to the hidden header's
+        // padding without moving the focus, leaving a half row at the top and the old card under the cursor
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && hasFocus()) {
+            // a move down still on its way (or the slide it left is settling) is dropped before the row above is picked
+            if (pendingFocus != RecyclerView.NO_POSITION || scrollState == SCROLL_STATE_SETTLING) {
+                pendingFocus = RecyclerView.NO_POSITION
+                stopScroll()
+            }
+            val from = selectedPosition
+            if (from >= columns) {
+                moveTo(from - columns, smooth = true)
+                return true
+            }
         }
         // a side key while a row move is still on its way (or its slide is settling): the leftover move reads as the list
         // drifting on past the one step the key asked for; the move is dropped, the side step is the only one that runs
@@ -411,17 +488,6 @@ open class CardGridView(context: Context, private val columns: Int, private val 
         ) {
             pendingFocus = RecyclerView.NO_POSITION
             stopScroll()
-        }
-        // no card holds the focus (a race left it on the grid itself): up keeps working by hand, one row at a time,
-        // instead of a platform search from the grid that can land anywhere
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
-            hasFocus() && focusedChild == null && pendingFocus == RecyclerView.NO_POSITION
-        ) {
-            val from = selectedPosition
-            if (from >= columns) {
-                moveTo(from - columns, smooth = true)
-                return true
-            }
         }
         return super.dispatchKeyEvent(event)
     }

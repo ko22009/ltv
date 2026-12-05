@@ -242,9 +242,7 @@ class PersonActivity : Activity() {
     }
 
     private companion object {
-        const val COLUMNS = 5
+        const val COLUMNS = 6
         const val MOBILE_COLUMNS = 3
-        /** The cards are a bit smaller than in a row so five of them fit the width. */
-        const val CARD_SCALE = 0.82f
     }
 }

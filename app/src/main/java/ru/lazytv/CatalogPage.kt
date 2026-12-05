@@ -559,8 +559,7 @@ class CatalogPageFragment : Fragment() {
 
     private companion object {
         // the same grid as the "show all" page of a row and the search page
-        const val COLUMNS = 5
-        const val CARD_SCALE = 0.82f
+        const val COLUMNS = 6
         const val MAX_RETRIES = 3
         const val RETRY_PAUSE_MS = 2000L
         const val AUTO_RETRY_MS = 8_000L
