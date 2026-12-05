@@ -46,8 +46,13 @@ public final class DpiBypass {
     public static volatile String externalSocksHost = null;
     public static volatile int externalSocksPort = 0;
     private static final String HOST = "127.0.0.1";
-    private static final int SOCKS_PORT = 18080;
-    private static final int CONNECT_PORT = 18081;
+    /**
+     * Ports the local front-end and ciadpi work on. Another app with a bypass of its own (the same ByeDPI) may sit on
+     * the standard numbers, so at the start each port is traded for a free one quietly (see [freePort]); ciadpi would
+     * exit at once otherwise and the app would take the whole bypass for dead.
+     */
+    private static volatile int SOCKS_PORT = 18080;
+    private static volatile int CONNECT_PORT = 18081;
     // desync tricks tried in turn on the first launch (ciadpi options); the one that works on this network is remembered
     private static final String[][] STRATEGIES = {
             {"--disorder", "1+s"},
@@ -81,7 +86,8 @@ public final class DpiBypass {
     private static final ConcurrentHashMap<String, FutureTask<Decision>> PENDING =
             new ConcurrentHashMap<String, FutureTask<Decision>>();
     private static final List<Proxy> DIRECT = Collections.singletonList(Proxy.NO_PROXY);
-    private static final Proxy VIA_DPI = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, CONNECT_PORT));
+    /** Rebuilt when the connect port is traded for a free one at the start; read by the pool threads, written by start. */
+    private static volatile Proxy VIA_DPI = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, CONNECT_PORT));
     // the app's own fallback HTTP proxy for RU users, tried last
     private static final String APP_PROXY_HOST = "n.thenewone.lol";
     private static final int APP_PROXY_PORT = 29976;
@@ -111,10 +117,15 @@ public final class DpiBypass {
     // with its own local ports, started only when needed.
     private static final int EXTRA_SOCKS_BASE = 18100;
     private static final int EXTRA_CONNECT_BASE = 18200;
+    /** How far the port of an extra strategy may drift from its base: the "ours" checks below read the same span. */
+    private static final int EXTRA_PORT_SPAN = 100;
     private static final int EXTRA_PROBE_MS = 3500;
     private static final ConcurrentHashMap<String, Integer> HOST_STRATEGY = new ConcurrentHashMap<String, Integer>();
     private static final Process[] EXTRA = new Process[STRATEGIES.length];
     private static final boolean[] EXTRA_FRONT = new boolean[STRATEGIES.length];
+    /** Ports picked once for each extra strategy (a lane of its own, so two extras never trade the same port). */
+    private static final int[] EXTRA_SOCKS_PORTS = new int[STRATEGIES.length];
+    private static final int[] EXTRA_CONNECT_PORTS = new int[STRATEGIES.length];
     private static int commonIndex = 0;
 
     private static String libDir;
@@ -160,7 +171,7 @@ public final class DpiBypass {
             if (port == CONNECT_PORT) {
                 return "через ByeDPI";
             }
-            if (port >= EXTRA_CONNECT_BASE && port < EXTRA_CONNECT_BASE + STRATEGIES.length) {
+            if (isOurConnectPort(port)) {
                 return "через ByeDPI (свой способ для сайта)";
             }
             return "через прокси LazyMedia";
@@ -222,6 +233,10 @@ public final class DpiBypass {
             boolean hasLocalBin = new File(libDir, "libciadpi.so").canExecute();
             started = true;
             if (hasLocalBin || externalSocksHost != null) {
+                // a busy standard port is traded for a free one before anything binds it: the reason goes to the log only
+                SOCKS_PORT = freePort(SOCKS_PORT, "socks");
+                CONNECT_PORT = freePort(CONNECT_PORT, "connect");
+                VIA_DPI = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, CONNECT_PORT));
                 POOL.execute(new Runnable() {
                     @Override
                     public void run() {
@@ -381,6 +396,62 @@ public final class DpiBypass {
         System.err.println(TAG + message);
     }
 
+    /**
+     * A port that can be bound on [preferred]; a busy one (another app with a bypass of its own) is traded for a free
+     * port. Package-private for the unit test.
+     */
+    static int freePort(int preferred, String what) {
+        try {
+            ServerSocket probe = new ServerSocket(preferred, 1, InetAddress.getByName(HOST));
+            probe.close();
+            return preferred;
+        } catch (IOException busy) {
+            try {
+                ServerSocket any = new ServerSocket(0);
+                int port = any.getLocalPort();
+                any.close();
+                log(what + " port " + preferred + " busy, using " + port);
+                return port;
+            } catch (IOException noPort) {
+                log(what + " no free port, keeping " + preferred);
+                return preferred;
+            }
+        }
+    }
+
+    /** First bindable port in the lane of [index] (base + index + k * STRATEGIES.length); the base one when all are busy. */
+    private static int freePortInLane(int base, int index, String what) {
+        for (int lane = 0; lane < EXTRA_PORT_SPAN / STRATEGIES.length; lane++) {
+            int port = base + index + lane * STRATEGIES.length;
+            try {
+                ServerSocket probe = new ServerSocket(port, 1, InetAddress.getByName(HOST));
+                probe.close();
+                if (lane > 0) {
+                    log(what + " port " + (base + index) + " busy, using " + port);
+                }
+                return port;
+            } catch (IOException busy) {
+                // the next lane
+            }
+        }
+        // every port of the lane is busy (other bypasses on the standard numbers): trade for an ephemeral one, as [freePort] does
+        try {
+            ServerSocket any = new ServerSocket(0);
+            int port = any.getLocalPort();
+            any.close();
+            log(what + " ports busy, using " + port);
+            return port;
+        } catch (IOException noPort) {
+            log(what + " no free port, keeping " + (base + index));
+            return base + index;
+        }
+    }
+
+    /** True when [port] is a local CONNECT front of this bypass: the common one or one of the extra strategies. */
+    private static boolean isOurConnectPort(int port) {
+        return port == CONNECT_PORT || (port >= EXTRA_CONNECT_BASE && port < EXTRA_CONNECT_BASE + EXTRA_PORT_SPAN);
+    }
+
     private static synchronized boolean ensureProcess() {
         if (externalSocksHost != null) {
             return true;
@@ -424,6 +495,19 @@ public final class DpiBypass {
             Thread.sleep(300);
             try {
                 log("ciadpi exited at once with " + process.exitValue());
+                // a busy port (another bypass took it) or one lost in the race: trade the pair and serve it again before the
+                // next try, otherwise the retry would start ciadpi on a port no front-end listens for
+                SOCKS_PORT = freePort(SOCKS_PORT, "socks");
+                CONNECT_PORT = freePort(CONNECT_PORT, "connect");
+                VIA_DPI = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, CONNECT_PORT));
+                final int connect = CONNECT_PORT;
+                final int socks = SOCKS_PORT;
+                POOL.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        serveConnect(connect, socks);
+                    }
+                });
                 return false;
             } catch (IllegalThreadStateException running) {
                 log("ciadpi running");
@@ -484,9 +568,7 @@ public final class DpiBypass {
                         DOH_CACHE.remove(host);
                     }
                 }
-                if (port == CONNECT_PORT
-                        || (port >= EXTRA_CONNECT_BASE && port < EXTRA_CONNECT_BASE + STRATEGIES.length)
-                        || port == APP_PROXY_PORT) {
+                if (isOurConnectPort(port) || port == APP_PROXY_PORT) {
                     ours = true;
                     CACHE.remove(host);
                     // the resolved address is dropped too: posters and lists must not go to it after it failed
@@ -670,7 +752,7 @@ public final class DpiBypass {
     }
 
     private static Proxy extraProxy(int index) {
-        return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, EXTRA_CONNECT_BASE + index));
+        return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, EXTRA_CONNECT_PORTS[index]));
     }
 
     /** Starts the ciadpi of strategy [index] on its own ports (once); false when it cannot run. */
@@ -687,12 +769,18 @@ public final class DpiBypass {
                     return true;
                 }
             }
+            if (EXTRA_CONNECT_PORTS[index] == 0) {
+                // the ports of a strategy are picked once, in a lane of its own: a busy one (another app with the same
+                // bypass) is traded quietly, and the front-end keeps serving the pair it was started with
+                EXTRA_SOCKS_PORTS[index] = freePortInLane(EXTRA_SOCKS_BASE, index, "extra socks " + index);
+                EXTRA_CONNECT_PORTS[index] = freePortInLane(EXTRA_CONNECT_BASE, index, "extra connect " + index);
+            }
             List<String> cmd = new ArrayList<String>();
             cmd.add(new File(libDir, "libciadpi.so").getPath());
             cmd.add("-i");
             cmd.add(HOST);
             cmd.add("-p");
-            cmd.add(String.valueOf(EXTRA_SOCKS_BASE + index));
+            cmd.add(String.valueOf(EXTRA_SOCKS_PORTS[index]));
             Collections.addAll(cmd, STRATEGIES[index]);
             final Process started = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             EXTRA[index] = started;
@@ -711,8 +799,8 @@ public final class DpiBypass {
             });
             if (!EXTRA_FRONT[index]) {
                 EXTRA_FRONT[index] = true;
-                final int connectPort = EXTRA_CONNECT_BASE + index;
-                final int socksPort = EXTRA_SOCKS_BASE + index;
+                final int connectPort = EXTRA_CONNECT_PORTS[index];
+                final int socksPort = EXTRA_SOCKS_PORTS[index];
                 POOL.execute(new Runnable() {
                     @Override
                     public void run() {
@@ -724,6 +812,10 @@ public final class DpiBypass {
             try {
                 started.exitValue();
                 log("extra ciadpi " + index + " exited at once");
+                // the ports of the strategy are picked again on the retry, and its front-end serves the fresh pair
+                EXTRA_SOCKS_PORTS[index] = 0;
+                EXTRA_CONNECT_PORTS[index] = 0;
+                EXTRA_FRONT[index] = false;
                 return false;
             } catch (IllegalThreadStateException running) {
                 return true;
@@ -760,7 +852,7 @@ public final class DpiBypass {
                     if (!startExtra(index)) {
                         throw new IOException("no ciadpi");
                     }
-                    int r = handshake(host, new InetSocketAddress(HOST, EXTRA_CONNECT_BASE + index), EXTRA_PROBE_MS);
+                    int r = handshake(host, (InetSocketAddress) extraProxy(index).address(), EXTRA_PROBE_MS);
                     if (r != V_OK) {
                         throw new IOException("blocked " + r);
                     }
@@ -1074,8 +1166,7 @@ public final class DpiBypass {
                 // the local front-end resolves the name itself (over https when the system DNS is a stub): the address
                 // must be there before the connect, or the probe window runs out on the lookup
                 int proxyPort = connectProxy.getPort();
-                if (proxyPort == CONNECT_PORT
-                        || (proxyPort >= EXTRA_CONNECT_BASE && proxyPort < EXTRA_CONNECT_BASE + STRATEGIES.length)) {
+                if (isOurConnectPort(proxyPort)) {
                     ensureResolved(host);
                 }
                 raw.connect(connectProxy, 2000);
