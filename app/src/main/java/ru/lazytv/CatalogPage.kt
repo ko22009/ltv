@@ -39,6 +39,8 @@ class CatalogPageFragment : Fragment() {
     private lateinit var message: TextView
     private lateinit var retryChip: LinearLayout
     private lateinit var loading: LoadingView
+    /** A later page being asked again, or one that did not come: a small line at the bottom edge, over the cards. */
+    private lateinit var loadingMore: LoadingView
 
     private val cards = ItemList(
         ClassPresenterSelector()
@@ -216,6 +218,13 @@ class CatalogPageFragment : Fragment() {
             loading = LoadingView(requireContext(), scale)
             loading.visibility = View.GONE
             addView(loading, FrameLayout.LayoutParams(-1, -1))
+            // a later page that is being asked again, or did not come at all: seen at the bottom edge, not in silence
+            loadingMore = LoadingView(requireContext(), scale, "Загружаем…")
+            loadingMore.visibility = View.GONE
+            addView(
+                loadingMore,
+                FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(16) },
+            )
         }
         // the grid fills the whole page and its first row starts under the header; the header lies over it and goes up
         // with the scroll, so nothing stays fixed at the top
@@ -493,6 +502,10 @@ class CatalogPageFragment : Fragment() {
                     clearSkeletonCards()
                     loading.caption("Каталог не отвечает (возможно, ограничен доступ). Повтор $failures из $MAX_RETRIES…")
                     loading.visibility = View.VISIBLE
+                } else {
+                    // the cards stand: a portion being asked again is seen at the bottom edge, not in silence
+                    loadingMore.caption("Повтор $failures из $MAX_RETRIES")
+                    loadingMore.visibility = View.VISIBLE
                 }
                 kotlinx.coroutines.delay(RETRY_PAUSE_MS)
                 if (isActive && isAdded) loadNext()
@@ -508,6 +521,8 @@ class CatalogPageFragment : Fragment() {
             }
             if (result.isSuccess) failures = 0
             result.onSuccess { loaded ->
+                // a portion that was asked again and has come: the bottom line goes
+                loadingMore.visibility = View.GONE
                 // titles already shown are not added twice when TMDB repeats one on the next page
                 val fresh = loaded.titles.filter { t -> (0 until cards.size()).none { (cards.get(it) as? Title)?.id == t.id } }
                 if (loaded.ended) finished = true else nextPage = page + 1
@@ -531,6 +546,11 @@ class CatalogPageFragment : Fragment() {
                     lastError = error
                     // under the plate the page keeps quiet: the owner closed the plate to see the page's own words
                     if (underPlate) loading.visibility = View.GONE else showFailure(error)
+                } else {
+                    // the list stands and the next portion did not come: the end of the page says so at once; the next
+                    // move of the cursor asks again (loadNext runs from onSelected while the cursor is near the end)
+                    loadingMore.caption("Не загрузилось. Повтор при движении курсора")
+                    loadingMore.visibility = View.VISIBLE
                 }
                 // a later page that failed is asked again on the next move of the cursor near the end
             }

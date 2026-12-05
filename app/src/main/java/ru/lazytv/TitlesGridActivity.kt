@@ -30,6 +30,8 @@ class TitlesGridActivity : Activity() {
     private var nextPage = 1
     private var busy = false
     private var finished = false
+    /** Failed asks in a row: the page is asked again a few times before the end of the list gives up quietly. */
+    private var failures = 0
     private lateinit var more: MoreTile
 
     private fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
@@ -126,10 +128,22 @@ class TitlesGridActivity : Activity() {
         Thread {
             val result = runCatching { more.loadPage(appContext, page) }
             onUi {
-                busy = false
                 // not hidden when the next page is asked for at once (only watched titles): showing it again restarts the animation
-                if (result.getOrNull()?.let { it.titles.isEmpty() && !it.ended } != true) loadingMore.visibility = View.GONE
+                if (result.isSuccess && result.getOrNull()?.let { it.titles.isEmpty() && !it.ended } != true) {
+                    loadingMore.visibility = View.GONE
+                }
+                if (result.isFailure && failures < MAX_RETRIES) {
+                    // one dropped connection of a set-top box must not end the list: the ask is repeated after a pause,
+                    // the line at the bottom keeps turning while it goes
+                    failures++
+                    loadingMore.caption(if (cards.size() == 0) "Каталог не отвечает. Повтор $failures из $MAX_RETRIES…" else "Повтор $failures из $MAX_RETRIES")
+                    loadingMore.visibility = View.VISIBLE
+                    grid.postDelayed({ if (!isFinishing && !isDestroyed) { busy = false; loadNext(fallbackFocus) } }, RETRY_PAUSE_MS)
+                    return@onUi
+                }
+                busy = false
                 result.onSuccess { loaded ->
+                    failures = 0
                     // titles already shown are not added twice when TMDB repeats one on the next page
                     val fresh = loaded.titles.filter { t -> (0 until cards.size()).none { (cards.get(it) as? Title)?.id == t.id } }
                     if (loaded.ended) finished = true else nextPage = page + 1
@@ -147,12 +161,19 @@ class TitlesGridActivity : Activity() {
                         // a page that held only watched titles adds nothing: the next one is asked for at once
                         loadNext(fallbackFocus)
                     }
-                }.onFailure {
-                    finished = true
+                }.onFailure { err ->
+                    failures = 0
                     if (cards.size() == 0) {
-                        message.text = Errors.explain(it)
+                        message.text = Errors.explain(err)
                         message.visibility = View.VISIBLE
                         fallbackFocus?.requestFocus()
+                        // the page asks again by itself while it has nothing to show: the owner should not have to press anything
+                        grid.postDelayed({ if (!isFinishing && !isDestroyed && cards.size() == 0) loadNext(fallbackFocus) }, AUTO_RETRY_MS)
+                    } else {
+                        // the list stands and the next portion did not come: the bottom line says so, and the next move
+                        // of the cursor asks again (loadNext runs from onSelected while the cursor is near the end)
+                        loadingMore.caption("Не загрузилось. Повтор при движении курсора")
+                        loadingMore.visibility = View.VISIBLE
                     }
                 }
             }
@@ -164,5 +185,8 @@ class TitlesGridActivity : Activity() {
         const val MOBILE_COLUMNS = 3
         /** The cards are a bit smaller than in a row so five of them fit the width. */
         const val CARD_SCALE = 0.82f
+        const val MAX_RETRIES = 3
+        const val RETRY_PAUSE_MS = 2000L
+        const val AUTO_RETRY_MS = 8_000L
     }
 }
