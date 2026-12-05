@@ -126,8 +126,6 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     private companion object {
         /** A part of the next row smaller than this is hidden; a bigger one reads as a hint that there is more to scroll. */
         const val MAX_PEEK = 24
-        /** Room under the focused card when its row already stood on the screen (design units): the glow and a few pixels. */
-        const val ROW_LIFT = 8
         /** How many frames the focus of a moved-to card may keep coming back: a recycled or mid-bind holder needs a layout first. */
         const val FOCUS_TRIES = 20
     }
@@ -157,8 +155,8 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     private var correcting = false
 
     /**
-     * The last arrow move went to a row that already stood on the screen: the grid lifts it only as much as the focused
-     * card needs, instead of pulling it to the top of the page (a whole row jump reads as a jump at the start of a list).
+     * The last arrow move went to a row that already stood on the screen: the grid moves by that row only (the previous
+     * row goes to the top and the focused one under it), instead of pulling the focused row to the top of the page.
      */
     private var gentleFit = false
 
@@ -398,7 +396,6 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             val top = manager.getDecoratedTop(child)
             val bottom = manager.getDecoratedBottom(child)
             val limit = height - paddingBottom
-            val lift = (ROW_LIFT * context.uiScale()).toInt()
             var shift = when {
                 top < 0 -> top
                 bottom > limit -> bottom - limit
@@ -418,19 +415,19 @@ open class CardGridView(context: Context, private val columns: Int, private val 
                     // would be cut by the page's top
                     val offset = paddingTop - manager.getDecoratedTop(first)
                     val headerShift = if (scrollHeaderHidden > 0 && offset < scrollHeaderHidden) scrollHeaderHidden - offset else 0
-                    if (gentleFit) {
-                        // the row stood on the screen before the move (the usual step to the next one): lift it only as much
-                        // as the focused card needs, keeping the room for the glow under it. The row above stays in view,
-                        // and the page does not jump a whole row at the start of the list
-                        shift = maxOf(shift, headerShift, child.bottom - limit + lift)
+                    // the previously focused row: the step to the next row keeps it on the screen
+                    val above = manager.findViewByPosition(position - position % columns - columns)
+                    if (gentleFit && above != null && above.top < height) {
+                        // the usual step to the next row: the pair of rows stands at the page's top with one row gap
+                        // between them (the previous row whole above, the focused one whole under it), so the page moves
+                        // by the row that was already there and a page that already stands so is not moved at all
+                        val rowGap = child.top - above.bottom
+                        shift = maxOf(shift, headerShift, above.top - rowGap)
                     } else {
                         shift += headerShift
-                        // a row that came from off screen is pulled to the top: the same move takes the row above wholly off
-                        // the edge, so the two rows still fit and a separate snap after the move is not read as a second twitch
-                        if (shift > 0) {
-                            val above = manager.findViewByPosition(position - position % columns - columns)
-                            if (above != null) shift = maxOf(shift, above.bottom)
-                        }
+                        // a row from off screen is pulled to the top: the same move takes the row above wholly off the
+                        // edge, so the two rows still fit and a separate snap after the move is not read as a second twitch
+                        if (shift > 0 && above != null) shift = maxOf(shift, above.bottom)
                     }
                 }
             }
@@ -532,9 +529,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
      */
     private fun moveTo(position: Int, smooth: Boolean = false, liftOnly: Boolean = false) {
         val ready = findViewHolderForAdapterPosition(position)
-        // a step to a row that already stands on the screen is a small lift; a row from off screen is pulled in as before.
-        // The view may be attached below the page (the list lays out the next row in advance), so the edge is compared
-        gentleFit = liftOnly && ready != null && ready.itemView.isAttachedToWindow && ready.itemView.top < height
+        // a step to the next row that is already made moves the list by that row; the fit itself checks that the row
+        // above stays on the screen and falls back to the top of the page when it does not
+        gentleFit = liftOnly && ready != null && ready.itemView.isAttachedToWindow
         if (ready != null && ready.itemView.isAttachedToWindow) {
             // a quick second press found the next row already on its way: its card takes the focus, the old target is dropped
             if (pendingFocus != RecyclerView.NO_POSITION) {
