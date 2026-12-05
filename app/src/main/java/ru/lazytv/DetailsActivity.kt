@@ -132,15 +132,17 @@ class DetailsActivity : Activity() {
         // a calm dark band; the frame of the film (TMDB backdrop) fades in under a dark veil once it is known
         val banner = FrameLayout(this)
         banner.setBackgroundColor(BACKDROP_PLATE)
-        // the stub stands under the frame from the start: the spinner turns on it, and the frame fades in over it
+        // the stub stands under the frame from the start: the skeleton plate covers it while the picture is on the way,
+        // and the frame fades in over it
         banner.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageResource(R.drawable.no_backdrop) },
             FrameLayout.LayoutParams(-1, -1))
         backdrop = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         banner.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
         // a light dim on the frame: the white logo and the buttons stay readable on a bright still
         banner.addView(View(this).apply { setBackgroundColor(OVERLAY_SOFT) }, FrameLayout.LayoutParams(-1, -1))
-        bannerSpinner = Spinner(this, dp(SPINNER_IMAGE)).apply { visibility = View.GONE }
-        banner.addView(bannerSpinner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        // the skeleton plate of the backdrop: shown only when the picture is slow, hidden on the picture or on the error
+        backdropSkeleton = SkeletonBackdrop(this).apply { visibility = View.GONE }
+        banner.addView(backdropSkeleton, FrameLayout.LayoutParams(-1, -1))
         if (mobile) {
             // on a phone the banner is a rounded card under the back button: a gallery icon in the middle,
             // the number of the frame in the corner and the dots at the bottom
@@ -665,34 +667,35 @@ class DetailsActivity : Activity() {
         if (::overviewView.isInitialized) overviewView.visibility = View.VISIBLE
     }
 
-    private var bannerSpinnerTask: Runnable? = null
+    private var backdropSkeletonTask: Runnable? = null
 
-    private fun showBannerSpinner() {
-        bannerSpinnerTask?.let { bannerSpinner.removeCallbacks(it) }
-        val task = Runnable { bannerSpinner.visibility = View.VISIBLE }
-        bannerSpinnerTask = task
-        bannerSpinner.postDelayed(task, 200L)
+    private fun showBackdropSkeleton() {
+        backdropSkeletonTask?.let { backdropSkeleton.removeCallbacks(it) }
+        // a cached picture comes in a few frames: the plate must not flash for it
+        val task = Runnable { backdropSkeleton.visibility = View.VISIBLE }
+        backdropSkeletonTask = task
+        backdropSkeleton.postDelayed(task, 200L)
     }
 
-    private fun hideBannerSpinner() {
-        bannerSpinnerTask?.let { bannerSpinner.removeCallbacks(it) }
-        bannerSpinnerTask = null
-        bannerSpinner.visibility = View.GONE
+    private fun hideBackdropSkeleton() {
+        backdropSkeletonTask?.let { backdropSkeleton.removeCallbacks(it) }
+        backdropSkeletonTask = null
+        backdropSkeleton.visibility = View.GONE
     }
 
     private fun loadBackdrop(backdropPath: String) {
         currentBackdrop = backdropPath
-        showBannerSpinner()
+        showBackdropSkeleton()
         val started = System.currentTimeMillis()
         Glide.with(this).load("https://image.tmdb.org/t/p/w1280$backdropPath")
             .listener(object : RequestListener<Drawable> {
                 override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                    hideBannerSpinner()
+                    hideBackdropSkeleton()
                     return false
                 }
 
                 override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
-                    hideBannerSpinner()
+                    hideBackdropSkeleton()
                     android.util.Log.i("LazyTV", "backdrop $backdropPath: $dataSource, ${System.currentTimeMillis() - started} ms")
                     backdrop.animate().alpha(1f).setDuration(250).start()
                     return false
@@ -715,7 +718,7 @@ class DetailsActivity : Activity() {
                 loadBackdrop(backdropPath)
             }
         } else if (currentBackdrop.isEmpty()) {
-            hideBannerSpinner()
+            hideBackdropSkeleton()
         }
         fun hasCyrillic(s: String) = s.any { it in 'А'..'я' || it == 'ё' || it == 'Ё' }
         // the list gave the title in its own script (hindi...) while TMDB has the Russian one: that is the heading, for us;
@@ -781,7 +784,7 @@ class DetailsActivity : Activity() {
                 originalTitle = d?.originalTitle.orEmpty()
                 if (d == null) {
                     onUi {
-                        hideBannerSpinner(); hideSkeletons()
+                        hideBackdropSkeleton(); hideSkeletons()
                         // no details: the year of the list is all there is, shown as it is
                         tablePending = false
                         fillTable(table, withDashes(factRows(baseRows)))
@@ -939,7 +942,7 @@ class DetailsActivity : Activity() {
     private lateinit var posterView: ImageView
     private lateinit var posterSpinner: Spinner
     private lateinit var backdrop: ImageView
-    private lateinit var bannerSpinner: Spinner
+    private lateinit var backdropSkeleton: SkeletonBackdrop
     private var currentBackdrop = ""
     private var firstDirectorLink: View? = null
     private var firstCastCard: View? = null
@@ -1087,7 +1090,7 @@ class DetailsActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        hideBannerSpinner()
+        hideBackdropSkeleton()
         backdropHandler.removeCallbacksAndMessages(null)
     }
 
