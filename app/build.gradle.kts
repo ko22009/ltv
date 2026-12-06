@@ -5,7 +5,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val localProps = Properties().apply { file("../local.properties").inputStream().use { load(it) } }
+// local.properties is not in git: a fresh worktree has to be told to copy it, not shown "file not found"
+val localPropsFile = rootProject.file("local.properties")
+if (!localPropsFile.exists()) {
+    throw GradleException(
+        "local.properties is missing at $localPropsFile: copy it from the main checkout C:\\projects\\lazytv (docs/workflow.md)"
+    )
+}
+val localProps = Properties().apply { localPropsFile.inputStream().use { load(it) } }
+// An absent key used to reach BuildConfig as the literal string "null"; stop the build instead
+val tmdbKey = localProps.getProperty("TMDB_KEY")?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("TMDB_KEY is not set in local.properties: add TMDB_KEY=<TMDB API key> (README.md)")
 
 android {
     namespace = "ru.lazytv"
@@ -16,7 +26,7 @@ android {
         targetSdk = 36
         versionCode = 23
         versionName = "1.0.13"
-        buildConfigField("String", "TMDB_KEY", "\"${localProps.getProperty("TMDB_KEY")}\"")
+        buildConfigField("String", "TMDB_KEY", "\"$tmdbKey\"")
         // Google OAuth client of the sync (docs/sync.md): empty keys switch the sync section off
         buildConfigField("String", "DRIVE_CLIENT_ID", "\"${localProps.getProperty("DRIVE_CLIENT_ID") ?: ""}\"")
         buildConfigField("String", "DRIVE_CLIENT_SECRET", "\"${localProps.getProperty("DRIVE_CLIENT_SECRET") ?: ""}\"")

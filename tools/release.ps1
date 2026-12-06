@@ -6,6 +6,15 @@ param(
 # The version also stands in app/build.gradle.kts (versionName, versionCode): bump it there first.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+
+# The APK file and the version inside it come from different places: a mismatch would publish a wrongly
+# named build, so -Version has to match versionName before the long build starts
+$buildFile = Join-Path $root "app\build.gradle.kts"
+$gradleText = [IO.File]::ReadAllText($buildFile, [Text.Encoding]::UTF8)
+if ($gradleText -notmatch '(?m)^\s*versionName\s*=\s*"([^"]+)"') { throw "versionName not found in $buildFile" }
+$gradleVersion = $Matches[1]
+if ($Version -ne $gradleVersion) { throw "-Version $Version does not match versionName $gradleVersion in app\build.gradle.kts" }
+
 if (-not $env:JAVA_HOME) { throw "set JAVA_HOME to a JDK 17 folder (docs/workflow.md)" }
 if (-not (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME "bin\java.exe"))) { throw "JAVA_HOME does not look like a JDK: $env:JAVA_HOME" }
 
