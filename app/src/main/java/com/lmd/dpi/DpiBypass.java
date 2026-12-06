@@ -53,8 +53,14 @@ public final class DpiBypass {
      */
     private static volatile int SOCKS_PORT = 18080;
     private static volatile int CONNECT_PORT = 18081;
+
+    /** The socks port ciadpi is on now; a rotation reads it before any trade (package-private for the unit test). */
+    static int socksPort() {
+        return SOCKS_PORT;
+    }
+
     // desync tricks tried in turn on the first launch (ciadpi options); the one that works on this network is remembered
-    private static final String[][] STRATEGIES = {
+    static final String[][] STRATEGIES = {
             {"--disorder", "1+s"},
             {"--split", "1+s"},
             {"--tlsrec", "1+s"},
@@ -116,9 +122,9 @@ public final class DpiBypass {
     // remembered for that site (kept in a file next to the common strategy). Each extra strategy runs as its own ciadpi
     // with its own local ports, started only when needed.
     private static final int EXTRA_SOCKS_BASE = 18100;
-    private static final int EXTRA_CONNECT_BASE = 18200;
+    static final int EXTRA_CONNECT_BASE = 18200;
     /** How far the port of an extra strategy may drift from its base: the "ours" checks below read the same span. */
-    private static final int EXTRA_PORT_SPAN = 100;
+    static final int EXTRA_PORT_SPAN = 100;
     private static final int EXTRA_PROBE_MS = 3500;
     private static final ConcurrentHashMap<String, Integer> HOST_STRATEGY = new ConcurrentHashMap<String, Integer>();
     private static final Process[] EXTRA = new Process[STRATEGIES.length];
@@ -143,8 +149,11 @@ public final class DpiBypass {
     private static Process process;
     private static long lastStart;
     private static boolean started;
-    /** How many times ciadpi exited at once in a row without its ports being traded (an ABI it cannot run on). */
-    private static int exitsWithoutPortChange;
+    /**
+     * How many times ciadpi exited at once in a row without its ports being traded (an ABI it cannot run on).
+     * Volatile: [retune] reads and resets it without the lock that [ensureProcess] takes.
+     */
+    private static volatile int exitsWithoutPortChange;
     /** Set after [MAX_INSTANT_EXITS] such exits: no more respawns until [retune] or the bypass is enabled again. */
     private static volatile boolean nativeUnavailable;
     private static final int MAX_INSTANT_EXITS = 3;
@@ -254,8 +263,7 @@ public final class DpiBypass {
             started = true;
             if (hasLocalBin || externalSocksHost != null) {
                 // a busy standard port is traded for a free one before anything binds it: the reason goes to the log only
-                SOCKS_PORT = freePort(SOCKS_PORT, "socks");
-                rotateFront(-1, CONNECT_PORT, SOCKS_PORT);
+                rotateFront(-1, CONNECT_PORT, true);
                 ensureProcess();
             } else {
                 log("libciadpi.so not found, using app proxy fallback only");
@@ -505,8 +513,9 @@ public final class DpiBypass {
                     process.exitValue();
                 } catch (IllegalThreadStateException alive) {
                     if (frontSocket(-1) == null) {
-                        // the accept loop died by IOException (not a rotation): bring the front up again
-                        rotateFront(-1, CONNECT_PORT, SOCKS_PORT);
+                        // the accept loop died by IOException (not a rotation): bring the front up again on the same
+                        // socks port, ciadpi is still listening on it
+                        rotateFront(-1, CONNECT_PORT, false);
                     }
                     return true;
                 }
@@ -543,8 +552,7 @@ public final class DpiBypass {
                 log("ciadpi exited at once with " + process.exitValue());
                 // a busy port (another bypass took it) or one lost in the race: trade the pair and serve it again before the
                 // next try; the rotation closes the old front, or the retry would start ciadpi behind a stale listener
-                SOCKS_PORT = freePort(SOCKS_PORT, "socks");
-                rotateFront(-1, CONNECT_PORT, SOCKS_PORT);
+                rotateFront(-1, CONNECT_PORT, true);
                 boolean traded = SOCKS_PORT != previousSocks || CONNECT_PORT != previousConnect;
                 if (traded) {
                     // the port was really in use: the native path itself is not at fault
@@ -839,16 +847,18 @@ public final class DpiBypass {
                     p.exitValue();
                 } catch (IllegalThreadStateException alive) {
                     if (frontSocket(index) == null) {
-                        // the accept loop died by IOException (not a rotation): bring the front up again
-                        rotateFront(index, EXTRA_CONNECT_PORTS[index], EXTRA_SOCKS_PORTS[index]);
+                        // the accept loop died by IOException (not a rotation): bring the front up again on the same
+                        // socks port, this ciadpi is still listening on it
+                        rotateFront(index, EXTRA_CONNECT_PORTS[index], false);
                     }
                     return true;
                 }
             }
-            if (EXTRA_SOCKS_PORTS[index] == 0) {
-                // the ports of a strategy are picked in a lane of its own: a busy one (another app with the same
-                // bypass) is traded quietly; the CONNECT port is picked by [rotateFront] together with its listener
-                EXTRA_SOCKS_PORTS[index] = freePortInLane(EXTRA_SOCKS_BASE, index, "extra socks " + index);
+            if (EXTRA_SOCKS_PORTS[index] == 0 || frontSocket(index) == null) {
+                // the front is served before ciadpi starts, together with the socks port it will tunnel to: the socks
+                // port is picked in the lane of the strategy (a busy one is traded quietly) and a dead accept loop is
+                // brought back here too; a rotation in between must not leave a loop on a number ciadpi no longer uses
+                rotateFront(index, EXTRA_CONNECT_PORTS[index], false);
             }
             List<String> cmd = new ArrayList<String>();
             cmd.add(new File(libDir, "libciadpi.so").getPath());
@@ -872,10 +882,6 @@ public final class DpiBypass {
                     }
                 }
             });
-            if (frontSocket(index) == null) {
-                // the front is (re)created together with the port it serves: a dead accept loop is brought back here too
-                rotateFront(index, EXTRA_CONNECT_PORTS[index], EXTRA_SOCKS_PORTS[index]);
-            }
             Thread.sleep(300);
             try {
                 started.exitValue();
@@ -1382,14 +1388,26 @@ public final class DpiBypass {
     }
 
     /**
-     * The one place where a CONNECT front is traded: [slot] is an extra strategy index, -1 is the common front. The old
-     * listener is closed before its number is probed (a dead loop must not hold the next bind), the port is picked
-     * quietly ([freePort]/[freePortInLane]) and the front is served again only when the number or the socks port really
-     * changed or the old loop is gone. Package-private for the unit test.
+     * The one place where a front and its socks port are traded: [slot] is an extra strategy index, -1 is the common
+     * front. The old listener is closed before its number is probed (a dead loop must not hold the next bind), the
+     * numbers are picked quietly ([freePort]/[freePortInLane]) and the front is served again only when a number really
+     * changed or the old loop is gone. The old socks port is read before the pick: a live accept loop tunnels to the
+     * number it was started with, so a traded one must bring a new loop. [tradeSocks] asks for a fresh common socks
+     * port (ciadpi is down or about to start, another bypass may hold the number); a running ciadpi keeps its own.
+     * Package-private for the unit test.
      */
-    static synchronized int rotateFront(int slot, int preferredPort, int socksPort) {
+    static synchronized int rotateFront(int slot, int preferredPort, boolean tradeSocks) {
         int oldPort = slot < 0 ? CONNECT_PORT : EXTRA_CONNECT_PORTS[slot];
         int oldSocks = slot < 0 ? SOCKS_PORT : EXTRA_SOCKS_PORTS[slot];
+        int socksPort = oldSocks;
+        if (slot < 0) {
+            if (tradeSocks) {
+                socksPort = freePort(oldSocks, "socks");
+            }
+        } else if (socksPort == 0) {
+            // the socks port of a strategy is picked once in its lane and then kept until that ciadpi is given up
+            socksPort = freePortInLane(EXTRA_SOCKS_BASE, slot, "extra socks " + slot);
+        }
         ServerSocket old = frontSocket(slot);
         boolean alive = old != null && !old.isClosed();
         int picked = oldPort;
