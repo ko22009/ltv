@@ -15,7 +15,7 @@
             <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
-    <!-- API 23+ reads the policy below; usesCleartextTraffic keeps plain HTTP only below 23, where the policy is
+    <!-- API 24+ reads the policy below; usesCleartextTraffic keeps plain HTTP on 21-23, where the policy is
          ignored (TorrServe on the box itself is plain HTTP) -->
     <application
         android:name=".LazyApp"
