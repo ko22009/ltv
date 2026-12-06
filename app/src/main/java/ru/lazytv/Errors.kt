@@ -118,7 +118,7 @@ object Errors {
             is ConnectException -> "отказ соединения"
             else -> root.javaClass.simpleName + root.message?.let { ": " + it.take(60) }.orEmpty()
         }
-        return "$reason · " + com.lmd.dpi.DpiBypass.status(host)
+        return "$reason · " + Bypass.status(host)
     }
 
     /** Human-readable explanation of [t], one or two calm sentences without technical codes. */

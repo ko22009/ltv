@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
-import com.lmd.dpi.DpiBypass
 
 /** Starts the automatic block bypass: direct, then the built-in ByeDPI, then the LazyMedia proxy. */
 class LazyApp : Application() {
@@ -86,25 +85,25 @@ class LazyApp : Application() {
         OfflineCover.start()
         RemoteConfig.init(this)
         Cinema.init(this)
-        DpiBypass.enabled = Settings.bool(this, Settings.AUTO_BYPASS)
-        DpiBypass.appProxyAllowed = Settings.bool(this, Settings.APP_PROXY)
-        DpiBypass.appProxyTorrentsAllowed = Settings.bool(this, Settings.APP_PROXY_TORRENTS)
+        Bypass.enabled = Settings.bool(this, Settings.AUTO_BYPASS)
+        Bypass.appProxyAllowed = Settings.bool(this, Settings.APP_PROXY)
+        Bypass.appProxyTorrentsAllowed = Settings.bool(this, Settings.APP_PROXY_TORRENTS)
         // development: "host:port" of a ByeDPI running on the PC, set with adb (emulator cannot run the bundled one)
         Settings.string(this, "dev_socks", "").takeIf { it.contains(':') }?.let { raw ->
             val port = raw.substringAfter(':').trim().toIntOrNull()
             if (port != null && port in 1..65535) {
-                DpiBypass.externalSocksHost = raw.substringBefore(':').trim()
-                DpiBypass.externalSocksPort = port
+                Bypass.externalSocksHost = raw.substringBefore(':').trim()
+                Bypass.externalSocksPort = port
             }
         }
-        DpiBypass.apiProbePath = "/3/movie/popular?api_key=${BuildConfig.TMDB_KEY}&language=ru-RU"
-        DpiBypass.strategyFile =java.io.File(filesDir, "dpi_strategy")
-        if (DpiBypass.enabled) {
-            DpiBypass.start(applicationInfo.nativeLibraryDir)
+        Bypass.apiProbePath = "/3/movie/popular?api_key=${BuildConfig.TMDB_KEY}&language=ru-RU"
+        Bypass.strategyFile =java.io.File(filesDir, "dpi_strategy")
+        if (Bypass.enabled) {
+            Bypass.start(applicationInfo.nativeLibraryDir)
             // five seconds after the start, one site at a time: the first card then does not wait for the probe of its sites
             val sites = (Sources.all.map { it.id } + "rutor").map { RemoteConfig.base(it) }.filter { it.startsWith("https://") }
                 .map { it.substringAfter("://").substringBefore('/') }
-            DpiBypass.warmLater((listOf("image.tmdb.org", "api.themoviedb.org") + sites).distinct().toTypedArray(), 5000L)
+            Bypass.warmLater((listOf("image.tmdb.org", "api.themoviedb.org") + sites).distinct().toTypedArray(), 5000L)
         }
         Thread { ClockCheck.checkOnce() }.start()
         Thread { runCatching { Recommendations.refresh(this) } }.start()

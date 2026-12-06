@@ -514,11 +514,11 @@ open class SettingsScreen : Fragment() {
                     DialogButton("Отмена"),
                     DialogButton("Сбросить") {
                         Settings.resetSettingsOnly(ctx)
-                        com.lmd.dpi.DpiBypass.enabled = true
-                        com.lmd.dpi.DpiBypass.appProxyAllowed = true
-                        com.lmd.dpi.DpiBypass.appProxyTorrentsAllowed = true
-                        com.lmd.dpi.DpiBypass.clearCache()
-                        com.lmd.dpi.DpiBypass.start(ctx.applicationInfo.nativeLibraryDir)
+                        Bypass.enabled = true
+                        Bypass.appProxyAllowed = true
+                        Bypass.appProxyTorrentsAllowed = true
+                        Bypass.clearCache()
+                        Bypass.start(ctx.applicationInfo.nativeLibraryDir)
                         toast("Настройки сброшены")
                         activity?.finish()
                     },
@@ -573,19 +573,19 @@ open class SettingsScreen : Fragment() {
                 runCatching { if (on) Recommendations.refresh(app) else Recommendations.clear(app) }
             }.start()
             Settings.AUTO_BYPASS -> {
-                com.lmd.dpi.DpiBypass.enabled = on
-                com.lmd.dpi.DpiBypass.clearCache()
+                Bypass.enabled = on
+                Bypass.clearCache()
                 clearFailedPosters()
-                if (on) com.lmd.dpi.DpiBypass.start(app.applicationInfo.nativeLibraryDir)
+                if (on) Bypass.start(app.applicationInfo.nativeLibraryDir)
             }
             Settings.APP_PROXY -> {
-                com.lmd.dpi.DpiBypass.appProxyAllowed = on
-                com.lmd.dpi.DpiBypass.clearCache()
+                Bypass.appProxyAllowed = on
+                Bypass.clearCache()
                 clearFailedPosters()
             }
             Settings.APP_PROXY_TORRENTS -> {
-                com.lmd.dpi.DpiBypass.appProxyTorrentsAllowed = on
-                com.lmd.dpi.DpiBypass.clearCache()
+                Bypass.appProxyTorrentsAllowed = on
+                Bypass.clearCache()
             }
         }
     }
@@ -670,7 +670,7 @@ open class SettingsScreen : Fragment() {
             val ids = Sources.all.filter { Settings.bool(ctx, Settings.service(it.id)) }.map { it.id }
             val lines = Sources.parallel(ids) { id ->
                 RemoteConfig.forget(id)
-                RemoteConfig.bases(id).forEach { if (it.startsWith("https://")) com.lmd.dpi.DpiBypass.forget(it.substringAfter("://").substringBefore('/')) }
+                RemoteConfig.bases(id).forEach { if (it.startsWith("https://")) Bypass.forget(it.substringAfter("://").substringBefore('/')) }
                 val started = System.currentTimeMillis()
                 val result = runCatching { RemoteConfig.attempt(id) { base -> Sources.get(base, quick = true) } }
                 val seconds = (System.currentTimeMillis() - started) / 1000.0

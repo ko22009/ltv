@@ -72,7 +72,7 @@ object Connectivity {
             // the first request of the woken app must look at the network, not wait out the 15 s limit of the old screen
             lastCheck = 0L
         }
-        runCatching { com.lmd.dpi.DpiBypass.clearCache() }
+        runCatching { Bypass.clearCache() }
     }
 
     /** Applies the new state on the main thread; a wake-up is not allowed to announce the loss of the network at once. */
