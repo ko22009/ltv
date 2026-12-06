@@ -1,5 +1,7 @@
-# Read-only review input check: the executor runs it before asking for a review and attaches the output.
-# It prints a short report, exits 1 only on real findings and changes nothing in the tree.
+# Review input check: the executor runs it before asking for a review and attaches the output.
+# The hygiene checks are read-only and print a short report; they exit 1 only on real findings.
+# When app code changed it also runs testDebugUnitTest, so a broken heuristic fails before the review;
+# a docs-only change stays fast. The tests write only the ignored build output, not the reviewed tree.
 #
 # Why: a real device address once reached docs/workflow.md, and a review of a tree where
 # code is committed but docs are not sees only half of the change. The documented example address
@@ -27,6 +29,31 @@ function Invoke-Git {
     try {
         $output = & git -C $root @GitArgs 2>&1
         $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    $lines = @($output | ForEach-Object { "$_" } | Where-Object { $_ -ne "" })
+    return [pscustomobject]@{ Code = $code; Lines = $lines }
+}
+
+function Invoke-Gradle {
+    param([string[]]$GradleArgs)
+    $old = $ErrorActionPreference
+    # Gradle prints progress and test output to stderr: do not let Stop abort the run on it.
+    $ErrorActionPreference = 'Continue'
+    $code = -1
+    $output = @()
+    try {
+        Push-Location -LiteralPath $root
+        try {
+            $output = & '.\gradlew.bat' @GradleArgs 2>&1
+            $code = $LASTEXITCODE
+        } catch {
+            $output = @("gradlew.bat could not be started: " + $_.Exception.Message)
+            $code = -1
+        } finally {
+            Pop-Location -ErrorAction SilentlyContinue
+        }
     } finally {
         $ErrorActionPreference = $old
     }
@@ -204,6 +231,30 @@ foreach ($check in $checks) {
     }
 }
 if ($wsFound -eq 0) { Write-Ok "git diff --check is clean" }
+
+# App code changes must pass the desk tests before the review; a docs-only change does not pay for them.
+# Build files are included: a changed test setup must be proved by the tests it sets up.
+$rangeFiles = @()
+if ($hasBase) { $rangeFiles = @((Invoke-Git -GitArgs @('diff', '--name-only', 'origin/main..HEAD')).Lines) }
+$changed = @(@($rangeFiles) + @($dirty) | Where-Object { $_ -ne "" } | Select-Object -Unique)
+$appPattern = '^(app/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle\.properties$|gradlew\.bat$|gradle/)'
+$appChanges = @($changed | Where-Object { $_ -match $appPattern })
+if ($appChanges.Count -eq 0) {
+    Write-Ok "no app code changes, unit tests skipped"
+} else {
+    Write-Output ("[note] app code changed (" + $appChanges.Count + " file(s)): running testDebugUnitTest")
+    if (-not $env:JAVA_HOME -and -not (Get-Command java -ErrorAction SilentlyContinue)) {
+        Add-Warning "JAVA_HOME is not set and java is not on PATH: set JAVA_HOME to a JDK 17 (AGENTS.md, Build)"
+    }
+    # --no-daemon: a long-lived daemon can inherit the console handles and keep the caller's pipeline open
+    $gradle = Invoke-Gradle -GradleArgs @('testDebugUnitTest', '--console=plain', '--no-daemon')
+    if ($gradle.Code -eq 0) {
+        Write-Ok "testDebugUnitTest passed"
+    } else {
+        foreach ($line in @($gradle.Lines | Select-Object -Last 40)) { Write-Output ("       " + $line) }
+        Add-Finding ("testDebugUnitTest failed (exit " + $gradle.Code + ")")
+    }
+}
 
 Write-Output ""
 if ($script:failures -gt 0) {
