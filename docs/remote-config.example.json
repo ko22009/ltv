@@ -4,6 +4,10 @@
   "addresses": {
     "anilibria":   { "base": "https://anilibria.top" },
     "seasonvar":   { "base": "https://seasonvar.ru" },
+    "hdrezka":     { "base": "https://hdrezka-fly.net", "alt": ["https://hdrezkavktest.org", "https://rezka.ag", "https://hdrezka-home.tv"] },
+    "kinovibe":    { "base": "https://kinovibe.cc" },
+    "kinogo":      { "base": "https://kinogo.org" },
+    "cinemar":     { "base": "https://cinemar.cc" },
     "rutube":      { "base": "https://rutube.ru" },
     "rutor":       { "base": "rutor.info", "alt": ["rutor.is"] },
     "octopus":     { "base": "https://045.ultradox.click", "alt": ["https://ultadox.space"] },

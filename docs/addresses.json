@@ -38,6 +38,30 @@
         "https://ultadox.space"
       ]
     },
+    "torrentkino": {
+      "base": "https://torrentkino.org"
+    },
+    "nnm": {
+      "base": "https://nnmclub.to/forum/"
+    },
+    "bitsearch": {
+      "base": "https://bitsearch.to"
+    },
+    "snowfl": {
+      "base": "https://snowfl.com"
+    },
+    "yts": {
+      "base": "https://yts.am",
+      "alt": [
+        "https://movies-api.accel.li"
+      ]
+    },
+    "tpb": {
+      "base": "https://apibay.org"
+    },
+    "nyaa": {
+      "base": "https://nyaa.si"
+    },
     "jacred": {
       "base": "https://jr.maxvol.pro",
       "alt": [
