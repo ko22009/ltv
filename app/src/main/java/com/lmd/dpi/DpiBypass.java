@@ -122,10 +122,21 @@ public final class DpiBypass {
     private static final int EXTRA_PROBE_MS = 3500;
     private static final ConcurrentHashMap<String, Integer> HOST_STRATEGY = new ConcurrentHashMap<String, Integer>();
     private static final Process[] EXTRA = new Process[STRATEGIES.length];
-    private static final boolean[] EXTRA_FRONT = new boolean[STRATEGIES.length];
     /** Ports picked once for each extra strategy (a lane of its own, so two extras never trade the same port). */
     private static final int[] EXTRA_SOCKS_PORTS = new int[STRATEGIES.length];
     private static final int[] EXTRA_CONNECT_PORTS = new int[STRATEGIES.length];
+    /**
+     * Listeners of the CONNECT fronts, kept so a port trade can close the old one: a front that keeps listening on a
+     * number taken out of use holds it, and the next bind on that number would fail. Volatile: read by the accept loops.
+     */
+    private static volatile ServerSocket FRONT_SOCKET;
+    private static volatile ServerSocket[] EXTRA_SOCKETS = new ServerSocket[STRATEGIES.length];
+    /**
+     * Every CONNECT port this bypass has served on, current and retired: a cached decision or a tunnel in flight may
+     * still name one of them. The probe below reads it in [isOurConnectPort] before a connect, so writes are locked.
+     */
+    private static final java.util.Set<Integer> OWN_PORTS =
+            Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
     private static int commonIndex = 0;
 
     private static String libDir;
@@ -133,7 +144,7 @@ public final class DpiBypass {
     private static long lastStart;
     private static boolean started;
 
-    private static final class Decision {
+    static final class Decision {
         final Proxy proxy;
         final long expires;
         /** True when nothing opened the site: it is left alone for a growing time (see [dead]). */
@@ -235,14 +246,7 @@ public final class DpiBypass {
             if (hasLocalBin || externalSocksHost != null) {
                 // a busy standard port is traded for a free one before anything binds it: the reason goes to the log only
                 SOCKS_PORT = freePort(SOCKS_PORT, "socks");
-                CONNECT_PORT = freePort(CONNECT_PORT, "connect");
-                VIA_DPI = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, CONNECT_PORT));
-                POOL.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        serveConnect(CONNECT_PORT, SOCKS_PORT);
-                    }
-                });
+                rotateFront(-1, CONNECT_PORT, SOCKS_PORT);
                 ensureProcess();
             } else {
                 log("libciadpi.so not found, using app proxy fallback only");
@@ -447,9 +451,30 @@ public final class DpiBypass {
         }
     }
 
-    /** True when [port] is a local CONNECT front of this bypass: the common one or one of the extra strategies. */
-    private static boolean isOurConnectPort(int port) {
-        return port == CONNECT_PORT || (port >= EXTRA_CONNECT_BASE && port < EXTRA_CONNECT_BASE + EXTRA_PORT_SPAN);
+    /**
+     * True when [port] is a local CONNECT front of this bypass: the common one, an extra strategy, or one retired by a
+     * port trade (a cached decision or a tunnel in flight may still name it).
+     */
+    static boolean isOurConnectPort(int port) {
+        if (port <= 0) {
+            return false;
+        }
+        if (port == CONNECT_PORT || OWN_PORTS.contains(port)) {
+            return true;
+        }
+        for (int extra : EXTRA_CONNECT_PORTS) {
+            if (extra != 0 && extra == port) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Remembers a CONNECT port this bypass starts serving on, so [isOurConnectPort] knows it (and its retired numbers). */
+    private static synchronized void rememberPort(int port) {
+        if (port > 0) {
+            OWN_PORTS.add(port);
+        }
     }
 
     private static synchronized boolean ensureProcess() {
@@ -464,6 +489,10 @@ public final class DpiBypass {
                 try {
                     process.exitValue();
                 } catch (IllegalThreadStateException alive) {
+                    if (frontSocket(-1) == null) {
+                        // the accept loop died by IOException (not a rotation): bring the front up again
+                        rotateFront(-1, CONNECT_PORT, SOCKS_PORT);
+                    }
                     return true;
                 }
             }
@@ -496,18 +525,9 @@ public final class DpiBypass {
             try {
                 log("ciadpi exited at once with " + process.exitValue());
                 // a busy port (another bypass took it) or one lost in the race: trade the pair and serve it again before the
-                // next try, otherwise the retry would start ciadpi on a port no front-end listens for
+                // next try; the rotation closes the old front, or the retry would start ciadpi behind a stale listener
                 SOCKS_PORT = freePort(SOCKS_PORT, "socks");
-                CONNECT_PORT = freePort(CONNECT_PORT, "connect");
-                VIA_DPI = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, CONNECT_PORT));
-                final int connect = CONNECT_PORT;
-                final int socks = SOCKS_PORT;
-                POOL.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        serveConnect(connect, socks);
-                    }
-                });
+                rotateFront(-1, CONNECT_PORT, SOCKS_PORT);
                 return false;
             } catch (IllegalThreadStateException running) {
                 log("ciadpi running");
@@ -582,10 +602,14 @@ public final class DpiBypass {
         }
     }
 
-    private static Decision decide(final String host) throws Exception {
+    static Decision decide(final String host) throws Exception {
         Decision cached = CACHE.get(host);
         if (cached != null && cached.expires > System.currentTimeMillis()) {
-            return cached;
+            if (usableDecision(cached)) {
+                return cached;
+            }
+            // the front this decision names is gone: probe again instead of sending requests into nothing
+            CACHE.remove(host, cached);
         }
         FutureTask<Decision> task = new FutureTask<Decision>(new Callable<Decision>() {
             @Override
@@ -609,6 +633,27 @@ public final class DpiBypass {
             return task.get();
         }
         return existing.get();
+    }
+
+    /** Test seam: keeps a decision the way [probe] does, so the port check in [decide] is checked without a network. */
+    static void cacheDecision(String host, Decision d) {
+        CACHE.put(host, d);
+    }
+
+    /**
+     * A cached decision is good only while the front it names is still ours: one that points to a port this bypass never
+     * served would send requests into nothing (for example a decision left from before a port trade).
+     */
+    private static boolean usableDecision(Decision d) {
+        if (d.dead || d.proxy == null) {
+            return true;
+        }
+        SocketAddress address = d.proxy.address();
+        if (!(address instanceof InetSocketAddress)) {
+            return true;
+        }
+        int port = ((InetSocketAddress) address).getPort();
+        return port == APP_PROXY_PORT || isOurConnectPort(port);
     }
 
     private static Decision probe(String host) {
@@ -766,14 +811,17 @@ public final class DpiBypass {
                 try {
                     p.exitValue();
                 } catch (IllegalThreadStateException alive) {
+                    if (frontSocket(index) == null) {
+                        // the accept loop died by IOException (not a rotation): bring the front up again
+                        rotateFront(index, EXTRA_CONNECT_PORTS[index], EXTRA_SOCKS_PORTS[index]);
+                    }
                     return true;
                 }
             }
-            if (EXTRA_CONNECT_PORTS[index] == 0) {
-                // the ports of a strategy are picked once, in a lane of its own: a busy one (another app with the same
-                // bypass) is traded quietly, and the front-end keeps serving the pair it was started with
+            if (EXTRA_SOCKS_PORTS[index] == 0) {
+                // the ports of a strategy are picked in a lane of its own: a busy one (another app with the same
+                // bypass) is traded quietly; the CONNECT port is picked by [rotateFront] together with its listener
                 EXTRA_SOCKS_PORTS[index] = freePortInLane(EXTRA_SOCKS_BASE, index, "extra socks " + index);
-                EXTRA_CONNECT_PORTS[index] = freePortInLane(EXTRA_CONNECT_BASE, index, "extra connect " + index);
             }
             List<String> cmd = new ArrayList<String>();
             cmd.add(new File(libDir, "libciadpi.so").getPath());
@@ -797,25 +845,19 @@ public final class DpiBypass {
                     }
                 }
             });
-            if (!EXTRA_FRONT[index]) {
-                EXTRA_FRONT[index] = true;
-                final int connectPort = EXTRA_CONNECT_PORTS[index];
-                final int socksPort = EXTRA_SOCKS_PORTS[index];
-                POOL.execute(new Runnable() {
-                    @Override
-                    public void run() {
-                        serveConnect(connectPort, socksPort);
-                    }
-                });
+            if (frontSocket(index) == null) {
+                // the front is (re)created together with the port it serves: a dead accept loop is brought back here too
+                rotateFront(index, EXTRA_CONNECT_PORTS[index], EXTRA_SOCKS_PORTS[index]);
             }
             Thread.sleep(300);
             try {
                 started.exitValue();
                 log("extra ciadpi " + index + " exited at once");
-                // the ports of the strategy are picked again on the retry, and its front-end serves the fresh pair
+                // the ports of the strategy are picked again on the retry; the old front must release its number now,
+                // or the next bind on that number would fail
+                closeFront(index);
                 EXTRA_SOCKS_PORTS[index] = 0;
                 EXTRA_CONNECT_PORTS[index] = 0;
-                EXTRA_FRONT[index] = false;
                 return false;
             } catch (IllegalThreadStateException running) {
                 return true;
@@ -1270,10 +1312,112 @@ public final class DpiBypass {
         return eol < 0 ? head.toString() : head.substring(0, eol);
     }
 
-    /** Local HTTP CONNECT front-end: resolves names with the system DNS (ciadpi cannot on Android). */
-    private static void serveConnect(final int connectPort, final int socksPort) {
+    /** Listener of [slot] (-1 is the common front), null when it is not serving; package-private for the unit test. */
+    static ServerSocket frontSocket(int slot) {
+        return slot < 0 ? FRONT_SOCKET : EXTRA_SOCKETS[slot];
+    }
+
+    /** Forgets the listener of [slot] only when it is still the expected one: an accept loop must not clear a newer one. */
+    private static synchronized void closeFront(int slot, ServerSocket expected) {
+        if (expected == null) {
+            return;
+        }
+        if (slot < 0) {
+            if (FRONT_SOCKET != expected) {
+                return;
+            }
+            FRONT_SOCKET = null;
+        } else {
+            ServerSocket[] sockets = EXTRA_SOCKETS;
+            if (sockets[slot] != expected) {
+                return;
+            }
+            ServerSocket[] next = sockets.clone();
+            next[slot] = null;
+            EXTRA_SOCKETS = next;
+        }
+        closeQuietly(expected);
+    }
+
+    /** Closes the listener of [slot]; safe to repeat (a rotation and a dead accept loop may both call it). */
+    private static synchronized void closeFront(int slot) {
+        closeFront(slot, frontSocket(slot));
+    }
+
+    private static synchronized void storeFront(int slot, ServerSocket server) {
+        if (slot < 0) {
+            FRONT_SOCKET = server;
+        } else {
+            ServerSocket[] next = EXTRA_SOCKETS.clone();
+            next[slot] = server;
+            EXTRA_SOCKETS = next;
+        }
+    }
+
+    /**
+     * The one place where a CONNECT front is traded: [slot] is an extra strategy index, -1 is the common front. The old
+     * listener is closed before its number is probed (a dead loop must not hold the next bind), the port is picked
+     * quietly ([freePort]/[freePortInLane]) and the front is served again only when the number or the socks port really
+     * changed or the old loop is gone. Package-private for the unit test.
+     */
+    static synchronized int rotateFront(int slot, int preferredPort, int socksPort) {
+        int oldPort = slot < 0 ? CONNECT_PORT : EXTRA_CONNECT_PORTS[slot];
+        int oldSocks = slot < 0 ? SOCKS_PORT : EXTRA_SOCKS_PORTS[slot];
+        ServerSocket old = frontSocket(slot);
+        boolean alive = old != null && !old.isClosed();
+        int picked = oldPort;
+        if (!alive || preferredPort != oldPort) {
+            // our own healthy front would read as busy: probe only when its number is not ours or the front is gone
+            closeFront(slot);
+            picked = slot < 0
+                    ? freePort(preferredPort, "connect")
+                    : freePortInLane(EXTRA_CONNECT_BASE, slot, "extra connect " + slot);
+        }
+        if (slot < 0) {
+            CONNECT_PORT = picked;
+            SOCKS_PORT = socksPort;
+            VIA_DPI = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(HOST, picked));
+        } else {
+            EXTRA_CONNECT_PORTS[slot] = picked;
+            EXTRA_SOCKS_PORTS[slot] = socksPort;
+        }
+        rememberPort(picked);
+        if (!alive || picked != oldPort || socksPort != oldSocks) {
+            closeFront(slot);
+            ServerSocket server = openFront(picked);
+            if (server != null) {
+                storeFront(slot, server);
+                startAccept(slot, server, socksPort);
+            }
+        }
+        return picked;
+    }
+
+    private static ServerSocket openFront(int port) {
         try {
-            ServerSocket server = new ServerSocket(connectPort, 50, InetAddress.getByName(HOST));
+            return new ServerSocket(port, 50, InetAddress.getByName(HOST));
+        } catch (IOException e) {
+            // a number lost in the race is traded by the next rotation; the caller keeps that in mind
+            log("connect front on " + port + " not bound: " + e);
+            return null;
+        }
+    }
+
+    private static void startAccept(final int slot, final ServerSocket server, final int socksPort) {
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                serveConnect(slot, server, socksPort);
+            }
+        });
+    }
+
+    /**
+     * Local HTTP CONNECT front-end: resolves names with the system DNS (ciadpi cannot on Android). A close from
+     * [rotateFront] ends the loop by IOException, which is expected; the slot is cleared so the next rotation can come up.
+     */
+    private static void serveConnect(final int slot, final ServerSocket server, final int socksPort) {
+        try {
             while (true) {
                 final Socket client = server.accept();
                 POOL.execute(new Runnable() {
@@ -1284,6 +1428,7 @@ public final class DpiBypass {
                 });
             }
         } catch (IOException e) {
+            closeFront(slot, server);
             log("connect server stopped: " + e);
         }
     }
@@ -1348,6 +1493,15 @@ public final class DpiBypass {
     }
 
     private static void closeQuietly(Socket s) {
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private static void closeQuietly(ServerSocket s) {
         if (s != null) {
             try {
                 s.close();
