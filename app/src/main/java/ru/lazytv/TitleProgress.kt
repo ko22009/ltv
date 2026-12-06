@@ -1,7 +1,6 @@
 package ru.lazytv
 
 import android.content.Context
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -23,15 +22,10 @@ object TitleProgress {
         return season to episode
     }
 
-    private fun read(context: Context): List<JSONObject> = runCatching {
-        val array = JSONArray(Settings.string(context, KEY, "[]"))
-        (0 until array.length()).mapNotNull { array.optJSONObject(it) }
-    }.getOrDefault(emptyList())
+    private fun read(context: Context): List<JSONObject> = Storage.objects(Settings.string(context, KEY, "[]"))
 
     private fun write(context: Context, list: List<JSONObject>) {
-        val array = JSONArray()
-        list.take(LIMIT).forEach { array.put(it) }
-        Settings.setString(context, KEY, array.toString())
+        Settings.setString(context, KEY, Storage.json(list.take(LIMIT)))
     }
 
     private fun same(o: JSONObject, tv: Boolean, id: Long) = o.optLong("id") == id && o.optBoolean("tv") == tv

@@ -1,7 +1,6 @@
 package ru.lazytv
 
 import android.content.Context
-import org.json.JSONArray
 
 /**
  * Films and series the user marked as watched. Kept as one string of ",kind:id," pieces in the settings, so a
@@ -29,15 +28,10 @@ object Watched {
     /** Changes whenever a mark is set or removed: the lists redraw their cards when it differs. */
     fun revision(context: Context): String = Settings.string(context, KEY, "")
 
-    private fun cards(context: Context): List<Title> {
-        val array = runCatching { JSONArray(Settings.string(context, CARDS, "[]")) }.getOrDefault(JSONArray())
-        return (0 until array.length()).mapNotNull { runCatching { array.getJSONObject(it).toTitle() }.getOrNull() }
-    }
+    private fun cards(context: Context): List<Title> = Storage.titles(Settings.string(context, CARDS, "[]"))
 
     private fun saveCards(context: Context, list: List<Title>) {
-        val array = JSONArray()
-        list.forEach { array.put(it.toJson()) }
-        Settings.setString(context, CARDS, array.toString())
+        Settings.setString(context, CARDS, Storage.json(list.map { it.toJson() }))
     }
 
     /** Ids of the marks that have no card yet. */

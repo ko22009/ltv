@@ -266,10 +266,10 @@ object Sync {
             if (encoded != null) settings[key] = encoded
         }
         return SyncMerge.Doc(
-            favorites = SyncMerge.titles(titles(Settings.string(context, PREFS_FAVORITES, "[]"))),
+            favorites = SyncMerge.titles(Storage.objects(Settings.string(context, PREFS_FAVORITES, "[]"))),
             watched = SyncMerge.terms(watched),
-            history = SyncMerge.titles(titles(Settings.string(context, PREFS_HISTORY, "[]"))),
-            search = SyncMerge.terms(terms(Settings.string(context, Settings.SEARCH_HISTORY, "[]"))),
+            history = SyncMerge.titles(Storage.objects(Settings.string(context, PREFS_HISTORY, "[]"))),
+            search = SyncMerge.terms(Storage.strings(Settings.string(context, Settings.SEARCH_HISTORY, "[]"))),
             settings = settings,
             progress = SyncMerge.titles(TitleProgress.all(context)),
         )
@@ -277,10 +277,8 @@ object Sync {
 
     /** Writes the merged document into the settings this device reads; unchanged lists are left alone. */
     private fun apply(context: Context, doc: SyncMerge.Doc) {
-        fun write(key: String, items: List<SyncMerge.Item>, plain: Boolean = false) {
-            val array = JSONArray()
-            items.forEach { array.put(if (plain) it.key else JSONObject(it.json)) }
-            val text = array.toString()
+        fun write(key: String, items: List<SyncMerge.Item>, terms: Boolean = false) {
+            val text = if (terms) Storage.plain(items.map { it.key }) else Storage.json(items.map { JSONObject(it.json) })
             if (Settings.string(context, key, "[]") != text) Settings.setString(context, key, text)
         }
         applying.set(true)
@@ -288,7 +286,7 @@ object Sync {
             applyProgress(context, doc.progress)
             write(PREFS_FAVORITES, doc.favorites)
             write(PREFS_HISTORY, doc.history)
-            write(Settings.SEARCH_HISTORY, doc.search, plain = true)
+            write(Settings.SEARCH_HISTORY, doc.search, terms = true)
             val watched = if (doc.watched.isEmpty()) "" else "," + doc.watched.joinToString(",") { it.key } + ","
             if (Settings.string(context, PREFS_WATCHED, "") != watched) Settings.setString(context, PREFS_WATCHED, watched)
             doc.settings.forEach { (key, encoded) ->
@@ -323,16 +321,6 @@ object Sync {
             runCatching { ContinueWatching.clear(context, k.substringBefore(':').toBoolean(), k.substringAfter(':').toLong()) }
         }
     }
-
-    private fun titles(raw: String): List<JSONObject> = runCatching {
-        val array = JSONArray(raw)
-        (0 until array.length()).mapNotNull { runCatching { array.getJSONObject(it) }.getOrNull() }
-    }.getOrDefault(emptyList())
-
-    private fun terms(raw: String): List<String> = runCatching {
-        val array = JSONArray(raw)
-        (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
-    }.getOrDefault(emptyList())
 
     // ---- Drive --------------------------------------------------------------------------------------------------
 

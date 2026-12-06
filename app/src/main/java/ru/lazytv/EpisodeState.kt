@@ -1,7 +1,6 @@
 package ru.lazytv
 
 import android.content.Context
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** One episode the user put into the bookmarks: enough to reopen its series and find the episode again. */
@@ -42,11 +41,9 @@ object EpisodeState {
             .apply()
     }
 
-    fun favorites(context: Context): List<FavoriteEpisode> {
-        val array = runCatching { JSONArray(prefs(context).getString(FAVORITES, "[]")) }.getOrDefault(JSONArray())
-        return (0 until array.length()).mapNotNull { i ->
+    fun favorites(context: Context): List<FavoriteEpisode> =
+        Storage.objects(prefs(context).getString(FAVORITES, "[]")).mapNotNull { o ->
             runCatching {
-                val o = array.getJSONObject(i)
                 FavoriteEpisode(
                     o.optString("sourceId"), o.optString("source"), o.optString("ref"),
                     o.optString("seriesTitle"), o.optString("note"), o.optString("alt"),
@@ -54,7 +51,6 @@ object EpisodeState {
                 )
             }.getOrNull()
         }
-    }
 
     fun isFavorite(context: Context, sourceId: String, ref: String, index: Int, episodeTitle: String): Boolean =
         favorites(context).any { it.sourceId == sourceId && it.ref == ref && it.index == index && it.episodeTitle == episodeTitle }
@@ -77,14 +73,13 @@ object EpisodeState {
     }
 
     private fun save(context: Context, list: List<FavoriteEpisode>) {
-        val array = JSONArray()
-        list.forEach { f ->
-            array.put(JSONObject().put("sourceId", f.sourceId).put("source", f.source).put("ref", f.ref)
+        val records = list.map { f ->
+            JSONObject().put("sourceId", f.sourceId).put("source", f.source).put("ref", f.ref)
                 .put("seriesTitle", f.seriesTitle).put("note", f.note).put("alt", f.alt)
-                .put("description", f.description).put("episodeTitle", f.episodeTitle).put("index", f.index))
+                .put("description", f.description).put("episodeTitle", f.episodeTitle).put("index", f.index)
         }
         prefs(context).edit()
-            .putString(FAVORITES, array.toString())
+            .putString(FAVORITES, Storage.json(records))
             .putString(REVISION, System.currentTimeMillis().toString())
             .apply()
     }

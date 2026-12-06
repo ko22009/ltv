@@ -1,6 +1,8 @@
 package ru.lazytv
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Settings take effect immediately: screens read them when shown, nothing needs a restart. */
 object Settings {
@@ -90,4 +92,38 @@ object Settings {
 
     /** Changes whenever any setting changes; screens compare it to know when to redraw. */
     fun snapshot(context: Context): String = prefs(context).all.toSortedMap().toString()
+}
+
+/**
+ * Reading and writing of the JSON lists kept in the settings: bookmarks, history, watched cards, positions, favourite
+ * episodes, search terms. One place for the shape of every stored list and for its version: a change of the shape is
+ * made here, and the reader keeps taking what older builds wrote.
+ *
+ * Version 1 is a plain JSON array, the shape every build wrote before this module existed. The version stays in the
+ * module and is not put into the value on purpose: the text on an installed device must not change, or a build from
+ * before this change would read its own data as broken.
+ */
+object Storage {
+    /** Version of the stored list shape; 1 is the plain JSON array of records that earlier builds wrote. */
+    const val VERSION = 1
+
+    /** Records of a stored list, in the saved order. A broken text or a foreign shape is an empty list, never a crash. */
+    fun objects(raw: String?): List<JSONObject> = runCatching {
+        val array = JSONArray(raw ?: "[]")
+        (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+    }.getOrDefault(emptyList())
+
+    /** Plain terms of a stored list (the search history), in the saved order; empty pieces are dropped. */
+    fun strings(raw: String?): List<String> = runCatching {
+        val array = JSONArray(raw ?: "[]")
+        (0 until array.length()).map { array.optString(it) }.filter { it.isNotEmpty() }
+    }.getOrDefault(emptyList())
+
+    /** Titles of a stored list, as written by [Title.toJson]; a record that has no id or name is skipped, not guessed. */
+    fun titles(raw: String?): List<Title> =
+        objects(raw).mapNotNull { runCatching { it.toTitle() }.getOrNull() }
+
+    fun json(items: List<JSONObject>): String = JSONArray().apply { items.forEach { put(it) } }.toString()
+
+    fun plain(items: List<String>): String = JSONArray().apply { items.forEach { put(it) } }.toString()
 }

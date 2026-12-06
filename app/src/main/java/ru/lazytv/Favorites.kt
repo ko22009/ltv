@@ -1,7 +1,6 @@
 package ru.lazytv
 
 import android.content.Context
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** Bookmark folders. A title lives in one folder at a time. */
@@ -31,20 +30,14 @@ internal fun JSONObject.toTitle() = Title(getLong("id"), getString("name"), optS
 object Favorites {
     private const val KEY = "favorites"
 
-    private fun records(context: Context): List<Pair<Folder, Title>> {
-        val array = runCatching { JSONArray(Settings.string(context, KEY, "[]")) }.getOrDefault(JSONArray())
-        return (0 until array.length()).mapNotNull { i ->
-            runCatching {
-                val o = array.getJSONObject(i)
-                Folder.of(o.optString("folder", Folder.FAVORITES.key)) to o.toTitle()
-            }.getOrNull()
+    private fun records(context: Context): List<Pair<Folder, Title>> =
+        Storage.objects(Settings.string(context, KEY, "[]")).mapNotNull { o ->
+            // records saved before the folders existed have no folder
+            runCatching { Folder.of(o.optString("folder", Folder.FAVORITES.key)) to o.toTitle() }.getOrNull()
         }
-    }
 
     private fun save(context: Context, list: List<Pair<Folder, Title>>) {
-        val array = JSONArray()
-        list.forEach { (folder, title) -> array.put(title.toJson().put("folder", folder.key)) }
-        Settings.setString(context, KEY, array.toString())
+        Settings.setString(context, KEY, Storage.json(list.map { (folder, title) -> title.toJson().put("folder", folder.key) }))
     }
 
     private fun same(a: Title, b: Title) = a.id == b.id && a.tv == b.tv
@@ -111,10 +104,7 @@ object History {
     private const val KEY = "history"
     private const val LIMIT = 100
 
-    fun all(context: Context): List<Title> {
-        val array = runCatching { JSONArray(Settings.string(context, KEY, "[]")) }.getOrDefault(JSONArray())
-        return (0 until array.length()).mapNotNull { runCatching { array.getJSONObject(it).toTitle() }.getOrNull() }
-    }
+    fun all(context: Context): List<Title> = Storage.titles(Settings.string(context, KEY, "[]"))
 
     fun add(context: Context, title: Title) {
         save(context, (listOf(title) + all(context).filter { !(it.id == title.id && it.tv == title.tv) }).take(LIMIT))
@@ -151,8 +141,6 @@ object History {
     }
 
     private fun save(context: Context, list: List<Title>) {
-        val array = JSONArray()
-        list.forEach { array.put(it.toJson()) }
-        Settings.setString(context, KEY, array.toString())
+        Settings.setString(context, KEY, Storage.json(list.map { it.toJson() }))
     }
 }
