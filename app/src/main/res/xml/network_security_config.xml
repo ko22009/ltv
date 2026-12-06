@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Everything that leaves the device is HTTPS: the sites, the mirrors and TMDB. Plain HTTP stays only where it cannot be
+  read on the way: the box itself (TorrServe is installed next to the app) and the clock check, which must answer while
+  the device clock is wrong and every HTTPS handshake fails before a header arrives.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">connectivitycheck.gstatic.com</domain>
+    </domain-config>
+</network-security-config>

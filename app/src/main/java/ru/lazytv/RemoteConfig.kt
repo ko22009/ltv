@@ -196,12 +196,25 @@ object RemoteConfig {
     fun configured(context: Context): String = Settings.string(context, Settings.REMOTE_URL, "").trim()
 
     /**
+     * The config address has to be HTTPS: it names the sites the app reads, so anyone on the way over plain HTTP could
+     * rewrite the file. Returns the line to show to the user, or null when the address is accepted.
+     */
+    fun configProblem(address: String): String? {
+        val text = address.trim()
+        if (text.isEmpty()) return "Адрес конфига не задан: работают встроенные адреса"
+        if (!text.startsWith("https://", ignoreCase = true)) {
+            return "Адрес конфига должен начинаться с https://: открытый адрес можно подменить в пути"
+        }
+        return null
+    }
+
+    /**
      * Downloads the file and keeps it for the next start; the previous file stays in place when the download fails.
      * Returns the line to show to the user.
      */
     fun refresh(context: Context): String {
         val address = configured(context)
-        if (address.isEmpty()) return "Адрес конфига не задан: работают встроенные адреса"
+        configProblem(address)?.let { return it }
         val text = Sources.get(address)
         val doc = JSONObject(text)
         val addresses = doc.optJSONObject("addresses") ?: JSONObject()
