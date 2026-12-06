@@ -197,8 +197,8 @@ object Sources {
             o.optLong("t") to o.optBoolean("k")
         }.getOrDefault(0L to false)
         val edit = prefs.edit()
-        keys.filter { !it.startsWith("variants16_") }.forEach { edit.remove(it) }
-        val current = keys.filter { it.startsWith("variants16_") }.associateWith { entry(it) }
+        keys.filterNot { isCurrentVariantCache(it) }.forEach { edit.remove(it) }
+        val current = keys.filter { isCurrentVariantCache(it) }.associateWith { entry(it) }
         val dayMs = 24 * 60 * 60 * 1000L
         fun expired(e: Pair<Long, Boolean>) = now - e.first > (if (e.second) 3 * dayMs else dayMs)
         current.filter { expired(it.value) }.keys.forEach { edit.remove(it) }
@@ -210,11 +210,8 @@ object Sources {
         edit.apply()
     }
 
-    private fun cacheKey(context: Context, title: String, original: String, year: String, tv: Boolean): String {
-        val raw = enabled(context, tv).joinToString(",") { it.id } + "|" + tv + "|" + title + "|" + original + "|" + year
-        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
-        return "variants16_" + digest.joinToString("") { "%02x".format(it) }
-    }
+    private fun cacheKey(context: Context, title: String, original: String, year: String, tv: Boolean): String =
+        variantCacheKey(enabled(context, tv).joinToString(",") { it.id }, tv, title, original, year)
 
     /** Removes a dead/stub variant from the cached search results so it is not offered again on reopening the card. */
     fun removeCachedVariant(context: Context, title: String, original: String, year: String, tv: Boolean, variant: Variant) {
@@ -474,6 +471,28 @@ object Anilibria : VideoSource {
             ordinal to Episode("Серия $ordinal" + (name?.let { " • $it" } ?: ""), streams)
         }.sortedBy { it.first }.map { it.second }
     }
+}
+
+/**
+ * Version of the stored answers. It is part of every key, so an answer of another version is never read again; the
+ * key builder and the cleanup take it from here, not from a hand-typed prefix in two places.
+ */
+internal const val VARIANT_CACHE_VERSION = 16
+
+private val VARIANT_CACHE_KEY = Regex("^variants(\\d+)_")
+
+/** The cache version a stored key carries; null for a key of another kind or a broken one. */
+internal fun variantCacheVersion(key: String): Int? =
+    VARIANT_CACHE_KEY.find(key)?.groupValues?.get(1)?.toIntOrNull()
+
+/** True when a stored answer was written by this cache version: an answer of any other version is stale. */
+internal fun isCurrentVariantCache(key: String): Boolean = variantCacheVersion(key) == VARIANT_CACHE_VERSION
+
+/** The key of a search answer: sources, kind and names, under the current cache version. */
+internal fun variantCacheKey(sources: String, tv: Boolean, title: String, original: String, year: String): String {
+    val raw = sources + "|" + tv + "|" + title + "|" + original + "|" + year
+    val digest = java.security.MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
+    return "variants" + VARIANT_CACHE_VERSION + "_" + digest.joinToString("") { "%02x".format(it) }
 }
 
 /** Makes text of an HTML fragment readable: drops tags, turns <br> into a space and decodes the usual entities. */
