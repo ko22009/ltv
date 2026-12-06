@@ -2,7 +2,7 @@
 
 Android TV приложение на Kotlin (обычные Views + ExoPlayer, без Leanback): каталог TMDB, списки, видеосервисы, поиск,
 торренты через TorrServe, встроенный плеер. Правила git: `docs/workflow.md`, дизайн-система: `docs/design-system.md`,
-конфиг адресов: `docs/remote-config.md`.
+конфиг адресов: `docs/remote-config.md`, карта модуля торрентов: `docs/torrent-module.md`.
 
 ## Сборка
 
