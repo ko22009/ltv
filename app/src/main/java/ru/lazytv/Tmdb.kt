@@ -508,6 +508,7 @@ object Tmdb {
      * ask TMDB. Half a day old data is still better than a spinner; the lifetime is one number to tune later.
      */
     private fun download(context: Context, address: String): String {
+        cleanCacheIfDue(context)
         val file = cacheFile(context, address)
         if (file.isFile && System.currentTimeMillis() - file.lastModified() < CACHE_MS) {
             Connectivity.check() // a cached answer says nothing about the network: ask the server for real
@@ -521,6 +522,13 @@ object Tmdb {
             connection.connectTimeout = 8000
             connection.readTimeout = 20000
             try {
+                // a refused key and an exhausted quota arrive as a bare status line: read it before the body, otherwise
+                // both turn into a nameless HTTP error and the 429 keeps the app knocking on TMDB
+                val status = connection.responseCode
+                tmdbStatusMessage(status)?.let { message ->
+                    if (status == 429) Connectivity.quotaSpent()
+                    throw IllegalStateException(message)
+                }
                 answer = connection.inputStream.use {
                     ClockCheck.observe(connection.date)
                     it.readBytes().toString(Charsets.UTF_8)
@@ -548,6 +556,7 @@ object Tmdb {
     private class CachedList(val titles: List<Title>, val at: Long)
     private val listCache = java.util.concurrent.ConcurrentHashMap<String, CachedList>()
     private const val LIST_TTL_MS = 10 * 60 * 1000L
+    private const val LIST_CACHE_MAX = 60
 
     private fun cachedList(url: String): List<Title>? {
         val hit = listCache[url] ?: return null
@@ -560,6 +569,11 @@ object Tmdb {
 
     private fun rememberList(url: String, titles: List<Title>) {
         listCache[url] = CachedList(titles, System.currentTimeMillis())
+        // every filter and page adds an entry: never let the memory cache grow with them
+        if (listCache.size > LIST_CACHE_MAX) {
+            listCache.entries.sortedBy { it.value.at }.take(listCache.size - LIST_CACHE_MAX)
+                .forEach { listCache.remove(it.key) }
+        }
     }
 
     private fun cacheFile(context: Context, address: String): java.io.File {
@@ -569,10 +583,43 @@ object Tmdb {
     }
 
     private const val CACHE_MS = 12 * 60 * 60 * 1000L
+    /** An answer this old is never read again (the TTL is half a day): its file only takes space. */
+    private const val CACHE_KEEP_MS = 3 * 24 * 60 * 60 * 1000L
+    /** How rarely the folder is listed: the cleanup must not turn every opening into a walk over the cache. */
+    private const val CACHE_CLEAN_MS = 6 * 60 * 60 * 1000L
+    private val lastClean = java.util.concurrent.atomic.AtomicLong(0)
+
+    private fun cleanCacheIfDue(context: Context) {
+        val now = System.currentTimeMillis()
+        val was = lastClean.get()
+        if (now - was < CACHE_CLEAN_MS || !lastClean.compareAndSet(was, now)) return
+        runCatching {
+            val dir = java.io.File(context.cacheDir, "tmdb")
+            val files = dir.listFiles()?.map { it.name to it.lastModified() } ?: return@runCatching
+            staleCacheFiles(files, now, CACHE_KEEP_MS).forEach { java.io.File(dir, it).delete() }
+        }
+    }
 }
 
 /** TMDB sends `null` for missing fields: `optString` would turn it into the text "null" (a "null" poster path, "null • null"). */
 internal fun JSONObject.str(name: String): String = if (isNull(name)) "" else optString(name)
+
+/**
+ * The TMDB statuses the owner can act on: a refused key means this build is wrong, an exhausted quota means the
+ * catalogue comes back by itself after a wait. Null for the rest, they keep their old handling.
+ */
+internal fun tmdbStatusMessage(code: Int): String? = when (code) {
+    401 -> "Ключ TMDB не принят сервером. Эта сборка не сможет загрузить каталог: нужна сборка с правильным ключом."
+    429 -> "TMDB временно ограничил число запросов: исчерпана квота. Подождите немного, каталог загрузится позже."
+    else -> null
+}
+
+/**
+ * Files of the answer folder whose answer is too old to be read again. The file time is the time of the answer; the
+ * clock is passed in, so the rule is checked on the desk instead of waiting days for a real cache to expire.
+ */
+internal fun staleCacheFiles(entries: List<Pair<String, Long>>, now: Long, keepMs: Long): List<String> =
+    entries.filter { now - it.second > keepMs }.map { it.first }
 
 /** The American mark of a film or a series as the Russian age mark; empty when there is none or it is unknown. */
 fun ageFromUs(mark: String): String = when (mark.trim().uppercase()) {

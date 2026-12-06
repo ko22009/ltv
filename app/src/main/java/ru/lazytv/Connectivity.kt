@@ -133,13 +133,26 @@ object Connectivity {
     private var probing = false
     @Volatile private var lastCheck = 0L
 
+    /** Until when the catalogue server must not be asked at all: it said its quota is spent (429). */
+    @Volatile private var quotaUntil = 0L
+
+    /**
+     * TMDB answered 429: the quota is spent, and every request before it refills only delays the answer. The checks of
+     * their own go quiet for a while, so a screen opened during the wait does not knock either.
+     */
+    fun quotaSpent() {
+        quotaUntil = System.currentTimeMillis() + QUOTA_PAUSE_MS
+    }
+
+    private fun quotaPaused() = System.currentTimeMillis() < quotaUntil
+
     /** One real request to the server, never from the cache: true after any HTTP answer, even an error one. */
     private fun ping(): Boolean = try {
         val c = java.net.URL("https://api.themoviedb.org/3/configuration?api_key=${BuildConfig.TMDB_KEY}")
             .openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 8000
         c.readTimeout = 8000
-        c.responseCode
+        if (c.responseCode == 429) quotaSpent()
         c.disconnect()
         true
     } catch (e: Exception) {
@@ -152,7 +165,7 @@ object Connectivity {
      */
     fun check() {
         val now = System.currentTimeMillis()
-        if (now - lastCheck < 15000 || !online) return
+        if (now - lastCheck < 15000 || !online || quotaPaused()) return
         lastCheck = now
         Thread {
             val ok = ping()
@@ -170,12 +183,14 @@ object Connectivity {
 
     /** The plate blocks the app, so nothing else would ever ask again: knock on the server until any answer comes. */
     private fun probeUntilAnswer() {
-        if (probing) return
+        // the quota is spent: knocking now only pushes the answer further away
+        if (probing || quotaPaused()) return
         probing = true
         Thread {
             while (!reachable) {
                 try {
                     Thread.sleep(8000)
+                    if (quotaPaused()) continue
                     if (ping()) report(true)
                 } catch (e: Exception) { /* still silent */ }
             }
@@ -185,6 +200,8 @@ object Connectivity {
 
     private const val FAILS_TO_WARN = 3
     private const val REFRESH_MIN_MS = 2 * 60 * 1000L
+    /** TMDB refills its quota by the second: a minute of silence is enough to stop making it worse. */
+    private const val QUOTA_PAUSE_MS = 60 * 1000L
 
     fun listenReach(listener: (Boolean) -> Unit) { reachListeners.add(listener) }
 
