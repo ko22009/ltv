@@ -143,6 +143,11 @@ public final class DpiBypass {
     private static Process process;
     private static long lastStart;
     private static boolean started;
+    /** How many times ciadpi exited at once in a row without its ports being traded (an ABI it cannot run on). */
+    private static int exitsWithoutPortChange;
+    /** Set after [MAX_INSTANT_EXITS] such exits: no more respawns until [retune] or the bypass is enabled again. */
+    private static volatile boolean nativeUnavailable;
+    private static final int MAX_INSTANT_EXITS = 3;
 
     static final class Decision {
         final Proxy proxy;
@@ -235,6 +240,10 @@ public final class DpiBypass {
     /** Called once from Application.onCreate or when enabled in settings; never throws. */
     public static synchronized void start(String nativeLibraryDir) {
         if (started) {
+            // enabling the bypass again after the ABI guard must give the native path another try
+            nativeUnavailable = false;
+            exitsWithoutPortChange = 0;
+            ensureProcess();
             return;
         }
         try {
@@ -292,6 +301,9 @@ public final class DpiBypass {
 
     /** Picks the strategy again (settings button "find a bypass"). */
     public static void retune() {
+        // the user asked for another strategy: the ABI guard must not keep ciadpi down after it
+        nativeUnavailable = false;
+        exitsWithoutPortChange = 0;
         POOL.execute(new Runnable() {
             @Override
             public void run() {
@@ -484,6 +496,9 @@ public final class DpiBypass {
         if (libDir == null || !new File(libDir, "libciadpi.so").canExecute()) {
             return false;
         }
+        if (nativeUnavailable) {
+            return false;
+        }
         try {
             if (process != null) {
                 try {
@@ -523,13 +538,25 @@ public final class DpiBypass {
             });
             Thread.sleep(300);
             try {
+                int previousSocks = SOCKS_PORT;
+                int previousConnect = CONNECT_PORT;
                 log("ciadpi exited at once with " + process.exitValue());
                 // a busy port (another bypass took it) or one lost in the race: trade the pair and serve it again before the
                 // next try; the rotation closes the old front, or the retry would start ciadpi behind a stale listener
                 SOCKS_PORT = freePort(SOCKS_PORT, "socks");
                 rotateFront(-1, CONNECT_PORT, SOCKS_PORT);
+                boolean traded = SOCKS_PORT != previousSocks || CONNECT_PORT != previousConnect;
+                if (traded) {
+                    // the port was really in use: the native path itself is not at fault
+                    exitsWithoutPortChange = 0;
+                } else if (++exitsWithoutPortChange >= MAX_INSTANT_EXITS) {
+                    // free ports and the same exit every time: the bundled binary cannot run on this ABI; one line, no respawn loop
+                    nativeUnavailable = true;
+                    log("native bypass does not run on this ABI, using the app proxy fallback only");
+                }
                 return false;
             } catch (IllegalThreadStateException running) {
+                exitsWithoutPortChange = 0;
                 log("ciadpi running");
             }
             return true;
