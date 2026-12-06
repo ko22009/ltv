@@ -24,7 +24,6 @@ import androidx.fragment.app.Fragment
  */
 class SettingsActivity : FragmentActivity() {
     private val scale get() = uiScale()
-    private fun px(value: Int) = (value * scale).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -197,7 +196,6 @@ open class SettingsScreen : Fragment() {
     private val requestLoad = 7002
 
     private val scale get() = requireContext().uiScale()
-    private fun px(value: Int) = (value * scale).toInt()
 
     private fun newId() = nextId++
 
@@ -602,7 +600,7 @@ open class SettingsScreen : Fragment() {
         toast("Скачиваем конфиг…")
         Thread {
             val result = runCatching { RemoteConfig.refresh(ctx) }
-            activity?.runOnUiThread {
+            activity?.onUi {
                 result.onSuccess { toast(it) }.onFailure { toast("Конфиг не скачался: ${Errors.explain(it)}") }
                 activity?.recreate()
             }
@@ -683,7 +681,7 @@ open class SettingsScreen : Fragment() {
                 }, { error -> name + ": не отвечает (" + Errors.explain(error) + ")" })
             }.map { (id, line) -> line ?: ((Sources.byId(id)?.name ?: id) + ": проверка не удалась") }
             android.util.Log.i("LazyTV", "check sources: " + lines.joinToString(" | "))
-            act.runOnUiThread {
+            act.onUi {
                 android.util.Log.i("LazyTV", "check sources: ui, added=" + isAdded + " finishing=" + act.isFinishing)
                 if (isAdded) runCatching { showChoice(act, "Состояние источников", lines, -1) { } }
                     .onFailure { android.util.Log.w("LazyTV", "check sources dialog failed", it) }
@@ -703,8 +701,8 @@ open class SettingsScreen : Fragment() {
         val app = ctx.applicationContext
         Thread {
             val result = runCatching { ExtraTorrents.jackettCount(app, "матрица") }
-            activity?.runOnUiThread {
-                if (!isAdded) return@runOnUiThread
+            activity?.onUi {
+                if (!isAdded) return@onUi
                 result.onSuccess { toast("Jackett отвечает, найдено раздач: $it") }
                     .onFailure { toast("Jackett не ответил: ${Errors.explain(it)}") }
             }
@@ -777,8 +775,8 @@ open class SettingsScreen : Fragment() {
         toast("Синхронизируем…")
         Thread {
             val result = runCatching { Sync.syncNow(ctx.applicationContext) }
-            act.runOnUiThread {
-                if (!isAdded || act.isFinishing) return@runOnUiThread
+            act.onUi {
+                if (!isAdded) return@onUi
                 result.onSuccess { toast(it) }.onFailure { toast("Не вышло: ${Errors.explain(it)}") }
                 act.recreate()
             }

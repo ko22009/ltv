@@ -20,7 +20,6 @@ import android.widget.TextView
  */
 class TitlesGridActivity : Activity() {
     private val scale get() = uiScale()
-    private fun px(value: Int) = (value * scale).toInt()
 
     private val cards by lazy { ItemList(CardPresenter(CARD_SCALE)) }
     private val columns get() = if (isMobileUi()) MOBILE_COLUMNS else COLUMNS
@@ -84,9 +83,8 @@ class TitlesGridActivity : Activity() {
                 }
             }
         }
-        grid = titleCardGrid(this, scale, cards, columns)
-        // no reserved strip under the last row on TV: the cards reach the page's bottom edge (the glow is cut by the screen)
-        if (!isMobileUi()) grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, 0)
+        // TV has no reserved strip under the last row; touch keeps the plain grid padding
+        grid = if (isMobileUi()) titleCardGrid(this, scale, cards, columns) else titleCardGrid(this, scale, cards, columns, bottom = 0)
         back.nextFocusDownId = grid.id
         grid.keyIntercept = { event ->
             val up = event.action == android.view.KeyEvent.ACTION_DOWN && event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP

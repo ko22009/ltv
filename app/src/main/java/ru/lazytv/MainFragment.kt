@@ -98,7 +98,7 @@ class MainFragment : Fragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val ctx = requireContext()
-        val scale = resources.displayMetrics.widthPixels / 1280f
+        val scale = ctx.uiScale()
         val railWidth = (68 * scale).toInt()
         val cell = (44 * scale).toInt()
         val sidePadding = (railWidth - cell) / 2
@@ -193,7 +193,7 @@ class MainFragment : Fragment() {
         navItems.clear()
         railContainer.removeAllViews()
 
-        val scale = resources.displayMetrics.widthPixels / 1280f
+        val scale = ctx.uiScale()
         val cell = (44 * scale).toInt()
         val iconSize = (28 * scale).toInt()
         val gap = (8 * scale).toInt()
@@ -684,8 +684,7 @@ class SettingsPageFragment : Fragment() {
     fun focusFirst(): Boolean = grid?.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() ?: false
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        val scale = resources.displayMetrics.widthPixels / 1280f
-        fun px(v: Int) = (v * scale).toInt()
+        val scale = requireContext().uiScale()
         val page = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             // no top and bottom margins: the title keeps its own indent and the tiles go down to the bottom edge
@@ -736,21 +735,20 @@ class SettingsPageFragment : Fragment() {
 
 class SettingsSectionPresenter : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
-        val scale = parent.context.uiScale()
-        fun dp(v: Int) = (v * scale).toInt()
-        val tile = FrameLayout(parent.context)
-        tile.layoutParams = ViewGroup.LayoutParams(dp(290), dp(124))
-        tile.background = textTilePlate(scale)
+        val context = parent.context
+        val tile = FrameLayout(context)
+        tile.layoutParams = ViewGroup.LayoutParams(context.px(290), context.px(124))
+        tile.background = textTilePlate(context.uiScale())
         tile.isFocusable = true
         tile.isFocusableInTouchMode = true
-        val texts = LinearLayout(parent.context)
+        val texts = LinearLayout(context)
         texts.orientation = LinearLayout.VERTICAL
-        texts.setPadding(dp(16), dp(16), dp(16), dp(16))
-        val title = TextView(parent.context).apply {
+        texts.setPadding(context.px(16), context.px(16), context.px(16), context.px(16))
+        val title = TextView(context).apply {
             setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD; maxLines = 2
         }
-        val description = TextView(parent.context).apply {
-            setTextColor(TEXT_MUTED); textSize = 13f; maxLines = 3; setPadding(0, dp(8), 0, 0)
+        val description = TextView(context).apply {
+            setTextColor(TEXT_MUTED); textSize = 13f; maxLines = 3; setPadding(0, context.px(8), 0, 0)
         }
         texts.addView(title)
         texts.addView(description)
@@ -783,23 +781,22 @@ class SettingsSectionPresenter : Presenter() {
 
 class FavoriteEpisodePresenter : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
-        val scale = parent.context.uiScale()
-        fun dp(v: Int) = (v * scale).toInt()
-        val tile = FrameLayout(parent.context)
-        tile.layoutParams = ViewGroup.LayoutParams(dp(280), dp(136))
-        tile.background = textTilePlate(scale)
+        val context = parent.context
+        val tile = FrameLayout(context)
+        tile.layoutParams = ViewGroup.LayoutParams(context.px(280), context.px(136))
+        tile.background = textTilePlate(context.uiScale())
         tile.isFocusable = true
         tile.isFocusableInTouchMode = true
-        val texts = LinearLayout(parent.context)
+        val texts = LinearLayout(context)
         texts.orientation = LinearLayout.VERTICAL
-        texts.setPadding(dp(16), dp(16), dp(16), dp(16))
-        val series = TextView(parent.context).apply {
+        texts.setPadding(context.px(16), context.px(16), context.px(16), context.px(16))
+        val series = TextView(context).apply {
             setTextColor(Color.WHITE); textSize = 16f; maxLines = 3; typeface = Typeface.DEFAULT_BOLD
         }
-        val episode = TextView(parent.context).apply {
-            setTextColor(TEXT_SECONDARY); textSize = 13f; maxLines = 2; setPadding(0, dp(8), 0, 0)
+        val episode = TextView(context).apply {
+            setTextColor(TEXT_SECONDARY); textSize = 13f; maxLines = 2; setPadding(0, context.px(8), 0, 0)
         }
-        val mark = TextView(parent.context).apply { setTextColor(RATING_GOLD); textSize = 13f }
+        val mark = TextView(context).apply { setTextColor(RATING_GOLD); textSize = 13f }
         texts.addView(series)
         texts.addView(episode)
         texts.addView(mark)
@@ -823,12 +820,11 @@ class FavoriteEpisodePresenter : Presenter() {
 
 class TorrentCardPresenter : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
-        val scale = parent.context.uiScale()
-        fun dp(v: Int) = (v * scale).toInt()
-        val tile = FrameLayout(parent.context)
+        val context = parent.context
+        val tile = FrameLayout(context)
         // wide: the card of a torrent is the same as in the list of torrents (title, name, source, size, seeds, peers, bookmark)
-        tile.layoutParams = ViewGroup.LayoutParams(dp(340), dp(112))
-        tile.background = textTilePlate(scale)
+        tile.layoutParams = ViewGroup.LayoutParams(context.px(340), context.px(112))
+        tile.background = textTilePlate(context.uiScale())
         tile.isFocusable = true
         tile.isFocusableInTouchMode = true
         return ViewHolder(tile)
