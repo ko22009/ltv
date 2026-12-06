@@ -24,6 +24,7 @@ import com.bumptech.glide.load.engine.GlideException
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
+import ru.lazytv.details.BackdropSlideshow
 
 /**
  * Card of a title in the LazyMedia layout (design/lmd-card.png): green banner, poster on the left,
@@ -151,11 +152,11 @@ class DetailsActivity : Activity() {
             // a tap or a swipe turns the frame; the gallery opens only from its button in the corner
             val swipe = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: android.view.MotionEvent) = true
-                override fun onSingleTapUp(e: android.view.MotionEvent): Boolean { stepBackdrop(1); return true }
+                override fun onSingleTapUp(e: android.view.MotionEvent): Boolean { slideshow.step(1); return true }
                 override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
                     val dx = e2.x - (e1?.x ?: return false)
                     if (Math.abs(dx) < dp(50) || Math.abs(vx) < Math.abs(vy)) return false
-                    stepBackdrop(if (dx < 0) 1 else -1)
+                    slideshow.step(if (dx < 0) 1 else -1)
                     return true
                 }
             })
@@ -189,6 +190,8 @@ class DetailsActivity : Activity() {
             stage.addView(banner, FrameLayout.LayoutParams(-1, dp(360)))
         }
 
+        // the carousel keeps its own order and timer; the banner views it drives are made above (the counter and the dots are phone only)
+        slideshow = BackdropSlideshow(this, backdrop, if (mobile) bannerCounter else null, if (mobile) bannerDots else null) { dp(it) }
         val passedBackdrop = intent.getStringExtra("backdrop") ?: title.backdrop
         if (!passedBackdrop.isNullOrEmpty()) {
             loadBackdrop(passedBackdrop)
@@ -765,7 +768,7 @@ class DetailsActivity : Activity() {
         dropEmpty(original, repeatsRussian)
         galleryPosters = d.posters
         galleryBackdrops = d.allBackdrops
-        startBackdrops(d.backdrops)
+        slideshow.start(d.backdrops)
     }
 
     /** Fills in what the list does not carry: original title, runtime, age, genres, countries, director, cast. */
@@ -972,83 +975,11 @@ class DetailsActivity : Activity() {
         )
     }
 
-    // Backdrop covers: up to 5 TMDB backdrops cycling every 20 seconds, next cover preloaded in advance
-    private val backdropHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val backdrops = mutableListOf<String>()
-    private var backdropIndex = 0
-    private var backdropsStarted = false
-    private val backdropTick = object : Runnable {
-        override fun run() {
-            if (isFinishing || isDestroyed || backdrops.size < 2) return
-            showBackdropAt((backdropIndex + 1) % backdrops.size)
-            backdropHandler.postDelayed(this, 20_000L)
-        }
-    }
-
-    /** Swipe on the phone banner: a step to the next or the previous frame; the 20 second timer starts over. */
-    private fun stepBackdrop(step: Int) {
-        if (backdrops.size < 2) return
-        showBackdropAt((backdropIndex + step + backdrops.size) % backdrops.size)
-        backdropHandler.removeCallbacks(backdropTick)
-        backdropHandler.postDelayed(backdropTick, 20_000L)
-    }
-
-    private fun showBackdropAt(next: Int) {
-        run {
-            val url = backdrops[next]
-            Glide.with(this@DetailsActivity).load(url).centerCrop()
-                .transition(DrawableTransitionOptions.withCrossFade())
-                .listener(object : RequestListener<Drawable> {
-                    override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                        backdrops.remove(url)
-                        if (backdropIndex >= backdrops.size) backdropIndex = 0
-                        return true
-                    }
-
-                    override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
-                        backdropIndex = backdrops.indexOf(url).coerceAtLeast(0)
-                        updateBannerIndicators()
-                        return false
-                    }
-                }).into(backdrop)
-            val ahead = backdrops[(next + 1) % backdrops.size]
-            Glide.with(applicationContext).load(ahead).preload()
-        }
-    }
-
-    private fun startBackdropSlideshow(items: List<String>) {
-        if (backdropsStarted) return
-        val all = items.map {
-            if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w1280$it"
-        }.distinct().take(5)
-        if (all.size < 2) return
-        backdropsStarted = true
-        backdrops.clear()
-        backdrops.addAll(all)
-        backdropIndex = 0
-        updateBannerIndicators()
-        Glide.with(applicationContext).load(backdrops[1]).preload()
-        backdropHandler.postDelayed(backdropTick, 20_000L)
-    }
-
-    private fun startBackdrops(items: List<String>) = startBackdropSlideshow(items)
+    /** The carousel of the banner: the timer, the order of the frames and the loads live in [BackdropSlideshow]. */
+    private lateinit var slideshow: BackdropSlideshow
 
     private lateinit var bannerCounter: TextView
     private lateinit var bannerDots: LinearLayout
-
-    /** Phone banner: "2 / 5" in the corner and the dots at the bottom follow the frame on show. */
-    private fun updateBannerIndicators() {
-        if (!::bannerCounter.isInitialized || backdrops.size < 2) return
-        bannerCounter.text = "${backdropIndex + 1} / ${backdrops.size}"
-        bannerCounter.visibility = View.VISIBLE
-        bannerDots.visibility = View.VISIBLE
-        bannerDots.removeAllViews()
-        for (i in backdrops.indices) {
-            bannerDots.addView(View(this).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (i == backdropIndex) Color.WHITE else 0x66FFFFFF) }
-            }, LinearLayout.LayoutParams(dp(7), dp(7)).apply { leftMargin = dp(4); rightMargin = dp(4) })
-        }
-    }
 
     /** "Продолжить" when the title was left half-way on this or another device (the synced progress), otherwise "Смотреть". */
     private fun watchCaption(): String =
@@ -1071,10 +1002,7 @@ class DetailsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshWatchCaption()
-        if (backdropsStarted && backdrops.size >= 2) {
-            backdropHandler.removeCallbacks(backdropTick)
-            backdropHandler.postDelayed(backdropTick, 20_000L)
-        }
+        if (::slideshow.isInitialized) slideshow.resume()
     }
 
     /** TV: the request in onCreate comes before the window is shown and can be lost; with no focus anywhere the cursor goes to "Смотреть". */
@@ -1085,13 +1013,13 @@ class DetailsActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        backdropHandler.removeCallbacks(backdropTick)
+        if (::slideshow.isInitialized) slideshow.pause()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         hideBackdropSkeleton()
-        backdropHandler.removeCallbacksAndMessages(null)
+        if (::slideshow.isInitialized) slideshow.stop()
     }
 
     /** Cast of the film: a caption and a carousel of round photos with the name and role; OK opens PersonActivity. */
