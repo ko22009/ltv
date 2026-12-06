@@ -419,7 +419,7 @@ class CatalogPageFragment : Fragment() {
 
     /** Nothing to show and the ask failed: the reason and the way to ask again. Never under the plate. */
     private fun showFailure(error: Throwable) {
-        message.text = Errors.explain(error) + "\n" + Errors.details(error, "api.themoviedb.org")
+        message.text = Errors.explain(error) + "\n" + Errors.details(error, Bypass.TMDB_API)
         message.visibility = View.VISIBLE
         retryChip.visibility = View.VISIBLE
         if (activity?.currentFocus == null) retryChip.requestFocus()
@@ -442,8 +442,7 @@ class CatalogPageFragment : Fragment() {
 
     /** A "paused" TMDB (nothing opened it earlier) is asked again for real, not read from the pause. */
     private fun retryNow() {
-        com.lmd.dpi.DpiBypass.forget("api.themoviedb.org")
-        com.lmd.dpi.DpiBypass.forget("image.tmdb.org")
+        Bypass.forgetTmdb()
         startOver()
     }
 

@@ -34,6 +34,28 @@ import androidx.media3.ui.PlayerView
 private const val STREAM_TIMEOUT_MS = 15_000L
 /** How many times the same stream is tried again after a network error before the other sources are taken. */
 private const val MAX_STREAM_RETRIES = 3
+/** A position saved below this is the start of the stream, not a place to resume from. */
+private const val MIN_RESUME_MS = 5_000L
+/** A stream that played this long is healthy: the retry counter of a later error starts from zero. */
+private const val STABLE_PLAYBACK_MS = 60_000L
+/** The same stream is retried after 2, 4, 6 s: enough for the network of a woken set-top box to come up. */
+private const val RETRY_STEP_MS = 2_000L
+/** Loaded ahead less than this while the buffer is reported empty: the buffer really ran out. */
+private const val BUFFER_AHEAD_MS = 1_500L
+/** A position this close to the end counts as watched, as does this share of the stream. */
+private const val WATCHED_TAIL_MS = 90_000L
+private const val WATCHED_PERCENT = 95
+/** The controls hide themselves after this long of playing without a key or a tap. */
+private const val CONTROLS_HIDE_MS = 4_000L
+/** Two Back presses within this window on a phone close the player. */
+private const val DOUBLE_BACK_MS = 2_500L
+/** The seek step of a held key grows: 10 s, then 30 s, then a minute. */
+private const val SEEK_STEP_MS = 10_000L
+private const val SEEK_STEP_MEDIUM_MS = 30_000L
+private const val SEEK_STEP_LONG_MS = 60_000L
+/** Key repeats after which the seek step grows. */
+private const val SEEK_REPEAT_MEDIUM = 5
+private const val SEEK_REPEAT_LONG = 15
 
 /** Opens a stream in the player chosen in the settings: the built-in ExoPlayer (default) or the system's choice. */
 fun openPlayer(
@@ -50,6 +72,8 @@ fun openPlayer(
         activity.startActivity(
             android.content.Intent(activity, PlayerActivity::class.java).putExtra("url", url).putExtra("name", name)
                 .putExtra("meta", meta).putExtra("playlist", playlist).putExtra("index", index)
+                .putExtra("torrent",
+                    isTorrServeStream(url, Settings.string(activity, Settings.TORRSERVE, "127.0.0.1:8090")))
                 .putExtra("mediaTitle", mediaTitle).putExtra("originalTitle", originalTitle)
                 .putExtra("year", year).putExtra("tv", tv).putExtra("poster", poster).putExtra("tmdbId", tmdbId)
         )
@@ -57,6 +81,16 @@ fun openPlayer(
         @Suppress("DEPRECATION")
         activity.overridePendingTransition(0, 0)
     }
+}
+
+/**
+ * A stream of TorrServe: its address is a setting, so the port changes with it and a literal ":8090" no longer tells a
+ * torrent from a site stream. The setting is kept without a scheme, the same way TorrServe builds its stream links.
+ */
+internal fun isTorrServeStream(url: String, torrServe: String): Boolean {
+    val host = torrServe.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+    // упрощено: only http:// TorrServe stream links are matched; https streams stay site sources
+    return host.isNotEmpty() && url.startsWith("http://$host/")
 }
 
 /** One item of the auto-next queue: the stream, its title, the source/quality line, episode caption, watch key and available streams. */
@@ -107,7 +141,7 @@ class PlayerActivity : Activity() {
     private fun showWaiting() {
         if (!::waitingDots.isInitialized) return
         // buffering with more than ~1.5 s already loaded ahead is not "buffer ran out" (the player can report it while it loads on)
-        val runOut = bufferEmpty && (player?.let { it.bufferedPosition - it.currentPosition < 1500 } ?: true)
+        val runOut = bufferEmpty && (player?.let { it.bufferedPosition - it.currentPosition < BUFFER_AHEAD_MS } ?: true)
         val show = runOut || resumeWhenOnline || retrying
         // the notice comes when nothing plays (the buffer has run out, or the stream has not started yet) and there is no network:
         // once per stall, also when the network drops while the dots are already there
@@ -175,6 +209,8 @@ class PlayerActivity : Activity() {
     private lateinit var titleView: TextView
     private lateinit var metaView: TextView
     private var baseMeta = ""
+    /** The stream comes from TorrServe: the source list marks the torrent item by this, not by a fixed port. */
+    private var torrentStream = false
     private var mediaTitle = ""
     private var originalTitle = ""
     private var mediaYear = ""
@@ -279,6 +315,9 @@ class PlayerActivity : Activity() {
         queue =parseQueue(intent.getStringExtra("playlist").orEmpty())
         queueIndex = intent.getIntExtra("index", 0).coerceIn(0, maxOf(queue.size - 1, 0))
         if (queue.isNotEmpty()) url = queue[queueIndex].url
+        // the flag travels with the address; other callers (the "continue watching" row) set it by the saved address
+        torrentStream = intent.getBooleanExtra("torrent", false) ||
+            isTorrServeStream(url, Settings.string(this, Settings.TORRSERVE, "127.0.0.1:8090"))
 
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
@@ -362,7 +401,7 @@ class PlayerActivity : Activity() {
         exo.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
         if (Settings.bool(this, Settings.REMEMBER_POSITION)) {
             val saved = savedPosition()
-            if (saved > 5_000L) {
+            if (saved > MIN_RESUME_MS) {
                 exo.seekTo(saved)
                 Toast.makeText(this, "Продолжено с ${stamp(saved)}", Toast.LENGTH_SHORT).show()
             }
@@ -388,7 +427,7 @@ class PlayerActivity : Activity() {
                     showWaiting()
                     handler.removeCallbacks(retryStream)
                     // 2, 4, 6 s: enough for the network of a woken set-top box to come up
-                    handler.postDelayed(retryStream, 2000L * streamRetries)
+                    handler.postDelayed(retryStream, RETRY_STEP_MS * streamRetries)
                     return
                 }
                 retrying = false
@@ -403,7 +442,7 @@ class PlayerActivity : Activity() {
                     everReady = true
                     retrying = false
                     val now = System.currentTimeMillis()
-                    if (now - readySince > 60_000L) streamRetries = 0
+                    if (now - readySince > STABLE_PLAYBACK_MS) streamRetries = 0
                     readySince = now
                     handler.removeCallbacks(startWatchdog)
                 }
@@ -531,7 +570,7 @@ class PlayerActivity : Activity() {
         exo.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
         if (Settings.bool(this, Settings.REMEMBER_POSITION)) {
             val saved = savedPosition()
-            if (saved > 5_000L) exo.seekTo(saved)
+            if (saved > MIN_RESUME_MS) exo.seekTo(saved)
         }
         exo.prepare()
         exo.playWhenReady = true
@@ -594,7 +633,7 @@ class PlayerActivity : Activity() {
         val halo = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
             // A translucent halo in the colour of the cursor, so the thumb stays visible on the white progress line.
-            if (SEEK_HALO && seek.isFocused) {
+            if (seek.isFocused) {
                 setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(cursorFill(this@PlayerActivity), 0x8C))
             } else setColor(Color.TRANSPARENT)
         }
@@ -832,7 +871,7 @@ class PlayerActivity : Activity() {
         }
         // the torrents belong to the main list only, not to the expanded "other years" one
         if (!allYears) {
-            val isTorrent = url.contains(":8090") || baseMeta.contains("torr", ignoreCase = true)
+            val isTorrent = torrentStream || baseMeta.contains("torr", ignoreCase = true)
             items.add((if (isTorrent) "✓ " else "") + "Торренты (TorrServe)")
             actions.add {
                 save()
@@ -902,6 +941,8 @@ class PlayerActivity : Activity() {
         if (item.watchKey.isNotEmpty()) EpisodeState.setWatched(this, item.watchKey, true)
         titleView.text = item.title
         baseMeta = item.meta
+        // a site stream replaced the torrent: the torrent row is no longer the one being played
+        torrentStream = false
         metaView.text = item.meta
         metaView.visibility = if (item.meta.isEmpty()) View.GONE else View.VISIBLE
         seek.progress = 0
@@ -909,7 +950,7 @@ class PlayerActivity : Activity() {
         duration.text = "0:00"
         exo.stop()
         exo.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
-        if (savedPos > 5_000L) {
+        if (savedPos > MIN_RESUME_MS) {
             exo.seekTo(savedPos)
         }
         exo.prepare()
@@ -1143,9 +1184,9 @@ class PlayerActivity : Activity() {
     }
 
     private fun seekStepMs(repeatCount: Int): Long = when {
-        repeatCount > 15 -> 60_000L
-        repeatCount > 5 -> 30_000L
-        else -> 10_000L
+        repeatCount > SEEK_REPEAT_LONG -> SEEK_STEP_LONG_MS
+        repeatCount > SEEK_REPEAT_MEDIUM -> SEEK_STEP_MEDIUM_MS
+        else -> SEEK_STEP_MS
     }
 
     private fun seekByStep(deltaMs: Long) {
@@ -1178,7 +1219,7 @@ class PlayerActivity : Activity() {
     private fun resetHideTimer() {
         handler.removeCallbacks(hider)
         if (player?.isPlaying == true) {
-            handler.postDelayed(hider, 4000)
+            handler.postDelayed(hider, CONTROLS_HIDE_MS)
         }
     }
 
@@ -1204,7 +1245,7 @@ class PlayerActivity : Activity() {
                     // a phone: two Back presses in a row leave the player whether or not the panel was open (the first hides it)
                     if (!DeviceType.isTv(this)) {
                         val now = System.currentTimeMillis()
-                        if (now - lastBackAt < 2500L) {
+                        if (now - lastBackAt < DOUBLE_BACK_MS) {
                             finish()
                             return true
                         }
@@ -1269,7 +1310,7 @@ class PlayerActivity : Activity() {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_BACK -> {
                         val now = System.currentTimeMillis()
-                        if (now - lastBackAt < 2500L) {
+                        if (now - lastBackAt < DOUBLE_BACK_MS) {
                             finish()
                         } else {
                             lastBackAt = now
@@ -1380,7 +1421,7 @@ class PlayerActivity : Activity() {
             val dur = exo.duration
             val known = dur > 0 && dur != C.TIME_UNSET
             val appContext = applicationContext
-            if (known && (pos >= dur - 90_000L || pos * 100 / dur >= 95)) {
+            if (known && (pos >= dur - WATCHED_TAIL_MS || pos * 100 / dur >= WATCHED_PERCENT)) {
                 clearPosition()
                 // a film watched to the end is marked at once (a series is marked by episodes, see EpisodeState)
                 if (tmdbId > 0L && !isTv) Watched.set(this, Title(tmdbId, mediaTitle, "", posterPath, false, mediaYear), true)
@@ -1395,7 +1436,7 @@ class PlayerActivity : Activity() {
                     val title = Title(tmdbId, mediaTitle, "", posterPath, true, mediaYear)
                     Thread { ContinueWatching.update(appContext, title, 0L, dur, following, next = true) }.start()
                 } else if (tmdbId > 0L) Thread { ContinueWatching.clear(appContext, isTv, tmdbId) }.start()
-            } else if (pos >= 5_000L) {
+            } else if (pos >= MIN_RESUME_MS) {
                 getSharedPreferences("positions", 0).edit().putLong(positionKey(), pos).apply()
                 if (tmdbId > 0L && known) {
                     val now = if (isTv) episodeAt(queueIndex) else null
@@ -1476,6 +1517,3 @@ class PlayerActivity : Activity() {
         finish()
     }
 }
-
-/** Whether the thumb of the player shows a plate round it under the cursor. */
-private const val SEEK_HALO = true
