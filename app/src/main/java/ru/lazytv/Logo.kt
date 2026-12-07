@@ -12,8 +12,9 @@ import android.view.View
  * the same on every device. The same shapes are used for the launcher icon (docs/design-system.md, "Логотип").
  * Non-focusable decorative mark.
  */
-class LogoView(context: Context, private val capHeightDp: Float, markColor: Int = LOGO_COLOR, private val arcColor: Int? = null) : View(context) {
-    private val density = context.resources.displayMetrics.density
+class LogoView(context: Context, private val capHeightUnits: Float, markColor: Int = LOGO_COLOR, private val arcColor: Int? = null) : View(context) {
+    // the same layout unit as the rest of the code-drawn UI (screen width / 1280), so the mark keeps its share of the screen on any density
+    private val scale = context.uiScale()
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -37,12 +38,12 @@ class LogoView(context: Context, private val capHeightDp: Float, markColor: Int 
     private val totalHeights get() = if (arcColor != null) ARC_TOTAL else 1f
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        val h = (capHeightDp * density).toInt()
+        val h = (capHeightUnits * scale).toInt()
         setMeasuredDimension(resolveSize((h * WIDTH_PER_HEIGHT).toInt(), widthSpec), resolveSize((h * totalHeights).toInt(), heightSpec))
     }
 
     override fun onDraw(canvas: Canvas) {
-        val h = capHeightDp * density
+        val h = capHeightUnits * scale
         val w = h * WIDTH_PER_HEIGHT
         // centred in whatever room the parent gave
         canvas.save()
@@ -98,8 +99,8 @@ class LogoView(context: Context, private val capHeightDp: Float, markColor: Int 
 }
 
 object Logo {
-    /** The mark; [textSizeSp] is kept from the old text logo and gives the height of the letters (dp). */
-    fun create(context: Context, textSizeSp: Float = 16f, color: Int = LogoView.LOGO_COLOR, arcColor: Int? = null): View = LogoView(context, textSizeSp, color, arcColor)
+    /** The mark; [capHeightUnits] is the height of a letter in layout units of [Context.uiScale] (12 in the TV menu). */
+    fun create(context: Context, capHeightUnits: Float = 12f, color: Int = LogoView.LOGO_COLOR, arcColor: Int? = null): View = LogoView(context, capHeightUnits, color, arcColor)
 }
 
 /**

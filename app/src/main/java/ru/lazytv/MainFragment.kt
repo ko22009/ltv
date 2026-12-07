@@ -138,7 +138,7 @@ class MainFragment : Fragment() {
         val railGlow = BottomGlowView(ctx)
         railPanel.addView(railGlow, FrameLayout.LayoutParams(railWidth, (56 * scale).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         // the same as on the app icon: white letters and the teal arc under them
-        val railLogo = Logo.create(ctx, textSizeSp = 9f, color = Color.WHITE, arcColor = 0xFF00EBC3.toInt()).apply {
+        val railLogo = Logo.create(ctx, capHeightUnits = 12f, color = Color.WHITE, arcColor = 0xFF00EBC3.toInt()).apply {
             isFocusable = false
             isClickable = false
         }
