@@ -64,6 +64,12 @@ $env:JAVA_HOME = 'C:\Android\jdk17\jdk-17.0.20.1+1' # либо папка сво
 ```
 APK: `app/build/outputs/apk/debug/app-debug.apk` (в git не попадает).
 
+Зависимости проверяются по `gradle/verification-metadata.xml`. При добавлении или смене версии зависимости файл надо перегенерировать на холодном кэше, иначе тёплый кэш пропустит parent-POM и BOM:
+```powershell
+.\gradlew.bat --write-verification-metadata sha256 --refresh-dependencies :app:assembleDebug :app:testDebugUnitTest :app:assembleRelease
+```
+После этого прогнать те же три задачи без флага записи, чтобы убедиться, что проверка проходит.
+
 Релиз (сжатие R8, без отладки). Готовый файл раздаётся через релизы на GitHub, в Google Play не публикуем
 (подробности в `docs/release.md`):
 ```powershell
