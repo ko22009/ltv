@@ -24,8 +24,8 @@ android {
         applicationId = "ru.lazytv"
         minSdk = 21
         targetSdk = 36
-        versionCode = 23
-        versionName = "1.0.13"
+        versionCode = 24
+        versionName = "1.0.14"
         buildConfigField("String", "TMDB_KEY", "\"$tmdbKey\"")
         // Google OAuth client of the sync (docs/sync.md): empty keys switch the sync section off
         buildConfigField("String", "DRIVE_CLIENT_ID", "\"${localProps.getProperty("DRIVE_CLIENT_ID") ?: ""}\"")
