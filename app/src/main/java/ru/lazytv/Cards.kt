@@ -24,6 +24,13 @@ const val TITLE_CARD_RADIUS = 12f
 /** The small radius: buttons, chips, thin bars, skeletons, small plates over a picture (the only other corner size besides [TITLE_CARD_RADIUS]). */
 const val SMALL_RADIUS = 6f
 /**
+ * Text size and inner padding of the small marks over a TV poster (rating, series, cinema, bookmark) in design units:
+ * one look for all of them, the card scale is applied at the call site (docs/design-system.md).
+ */
+const val MARK_TEXT_SIZE = 18f
+const val MARK_PAD_H = 12f
+const val MARK_PAD_V = 8f
+/**
  * Scale of the whole card (poster, plate, text and the cell): 0.74 gives six cards a row and keeps two rows on a 16:9 TV
  * screen with room for the focus glow. At 0.82 the pair was taller than the screen, and the move to the lower row cut
  * the upper one at the top edge.
@@ -203,16 +210,22 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         visibility = View.GONE
     }
 
+    /** The one source of the sizes of the marks over the poster: the text, the inner padding and the height they share. */
+    private val markTextSize = MARK_TEXT_SIZE * scale
+    private val markPadH = px(MARK_PAD_H)
+    private val markPadV = px(MARK_PAD_V)
+    /** The height of the rating plate: the bookmark and the series mark beside it are as tall (docs/design-system.md). */
+    private val ratingPlateHeight = RatingBadge.plateHeight(context, markTextSize, markPadH, markPadV)
+
     /** The bookmark in the lower left corner of the poster: the title is saved in the favorites. The plate of the rating, with the icon instead of the text. */
     private val fav = TextView(context).apply {
-        val size = 18f * scale
-        RatingBadge.style(this, size, px(12f), px(8f))
-        height = RatingBadge.plateHeight(context, size, px(12f), px(8f))
+        RatingBadge.style(this, markTextSize, markPadH, markPadV)
+        height = ratingPlateHeight
         gravity = Gravity.CENTER_VERTICAL
         // the icon is as tall as the rating text, so the plate has the height of the rating plate
         val icon = PathDrawable(MenuIcons.BOOKMARK).apply {
             setColorFilter(Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN)
-            setBounds(0, 0, size.toInt(), size.toInt())
+            setBounds(0, 0, markTextSize.toInt(), markTextSize.toInt())
         }
         setCompoundDrawables(icon, null, null, null)
         visibility = View.GONE
@@ -276,12 +289,9 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
     /** Pending runtime fetch for this card, cancelled when the card scrolls off screen or is rebound. */
     var runtimeTask: java.util.concurrent.Future<*>? = null
 
-    /** The height of the rating plate: the series mark beside it is as tall (docs/design-system.md). */
-    private val ratingPlateHeight = RatingBadge.plateHeight(context, 18f * scale, px(12f), px(8f))
-
     /** The rating plate in the lower right corner of the poster (the same look as everywhere); hidden when TMDB has no rating. */
     private val rating = TextView(context).apply {
-        RatingBadge.style(this, 18f * scale, px(12f), px(8f))
+        RatingBadge.style(this, markTextSize, markPadH, markPadV)
         visibility = View.GONE
     }
 
