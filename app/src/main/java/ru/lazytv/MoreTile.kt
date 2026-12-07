@@ -1,7 +1,6 @@
 package ru.lazytv
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,7 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * The "show all" tile at the end of a catalog row. It knows which list the row came from: a category with a sort order.
+ * One catalog list as TMDB pages: which category and sort order the row came from, and its filter.
  */
 data class MoreTile(val title: String, val category: String = "", val sort: String = "", val filtered: Boolean = false) {
     /** One TMDB page: what is left of it after "hide watched", and whether TMDB had nothing on it at all. */
@@ -39,9 +38,6 @@ data class MoreTile(val title: String, val category: String = "", val sort: Stri
         return emptyList()
     }
 
-    fun toIntent(context: Context): Intent = Intent(context, TitlesGridActivity::class.java)
-        .putExtra("title", title).putExtra("category", category).putExtra("sort", sort).putExtra("filtered", filtered)
-
     companion object {
         /** Watched titles leave the list when the list's own filter or the global switch in the settings asks for it. */
         fun withoutWatched(context: Context, titles: List<Title>, listAsks: Boolean): List<Title> =
@@ -49,12 +45,6 @@ data class MoreTile(val title: String, val category: String = "", val sort: Stri
 
         /** How many pages in a row may hold only watched titles before the row gives up. */
         private const val MAX_SKIPPED_PAGES = 5
-
-        fun from(intent: Intent) = MoreTile(
-            intent.getStringExtra("title").orEmpty(),
-            intent.getStringExtra("category").orEmpty(), intent.getStringExtra("sort").orEmpty(),
-            intent.getBooleanExtra("filtered", false),
-        )
     }
 }
 
