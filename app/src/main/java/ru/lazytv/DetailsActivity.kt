@@ -1150,41 +1150,17 @@ class DetailsActivity : Activity() {
     }
 
     private fun showSourceDialog(name: String, allYears: Boolean = false) {
-        val items = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-        val (shown, hidden) = Sources.forYear(variants, currentTitle.year, currentTitle.tv, allYears, listOf(name, originalTitle))
+        val items = sourceItems(variants, currentTitle.year, currentTitle.tv, allYears, name, originalTitle)
 
-        if (allYears) {
-            items.add("‹ Назад")
-            actions.add { showSourceDialog(name, false) }
-        }
-        shown.forEach { v ->
-            val label = buildString {
-                append(v.source)
-                if (v.title.isNotEmpty() && !v.title.equals(name, ignoreCase = true)) {
-                    append(", ")
-                    append(v.title)
-                }
-                if (v.note.isNotEmpty()) {
-                    append(", ")
-                    append(v.note)
-                }
+        showChoice(this, "Выбор источника", items.map { it.label }, -1) { which ->
+            when (val row = items.getOrNull(which)?.row) {
+                SourceRow.Back -> showSourceDialog(name, false)
+                is SourceRow.Release -> openVariant(row.variant, false)
+                is SourceRow.OtherYears -> showSourceDialog(name, true)
+                SourceRow.Torrents -> openTorrents(name)
+                null -> Unit
             }
-            items.add(label)
-            actions.add { openVariant(v, false) }
         }
-
-        if (hidden > 0) {
-            items.add("Другие годы и части ($hidden)")
-            actions.add { showSourceDialog(name, true) }
-        }
-        // the torrents belong to the main list only, not to the expanded "other years" one
-        if (!allYears) {
-            items.add("Торренты (TorrServe)")
-            actions.add { openTorrents(name) }
-        }
-
-        showChoice(this, "Выбор источника", items, -1) { which -> actions.getOrNull(which)?.invoke() }
     }
 
     /** Waits for the background site search if the user clicks "Смотреть" immediately on opening the card. */

@@ -829,67 +829,50 @@ class PlayerActivity : Activity() {
     }
 
     private fun showSourcePicker(allVariants: List<Variant>, allYears: Boolean = false) {
-        val items = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
         val currentItem = queue.getOrNull(queueIndex)
-        val (variants, hidden) = Sources.forYear(allVariants, mediaYear, isTv, allYears, listOf(mediaTitle, originalTitle))
-
-        if (allYears) {
-            items.add("‹ Назад")
-            actions.add { showSourcePicker(allVariants, false) }
-        }
-        variants.forEach { v ->
-            val isCurrent = currentItem?.let {
-                (v.ref.isNotEmpty() && it.watchKey.contains(v.ref)) ||
-                    (it.meta.contains(v.source, ignoreCase = true) && it.title.startsWith(v.title))
-            } ?: false
-            val label = buildString {
-                if (isCurrent) append("✓ ")
-                append(v.source)
-                if (v.title.isNotEmpty() && !v.title.equals(mediaTitle, ignoreCase = true)) {
-                    append(" • ")
-                    append(v.title)
-                }
-                if (v.note.isNotEmpty()) {
-                    append(" • ")
-                    append(v.note)
-                }
-            }
-            items.add(label)
-            actions.add {
-                if (isCurrent) {
-                    Toast.makeText(this, "Этот источник уже воспроизводится", Toast.LENGTH_SHORT).show()
-                } else {
-                    switchSource(v)
-                }
+        val isTorrent = torrentStream || baseMeta.contains("torr", ignoreCase = true)
+        val playing: (SourceRow) -> Boolean = { row ->
+            when (row) {
+                is SourceRow.Release -> currentItem?.let {
+                    (row.variant.ref.isNotEmpty() && it.watchKey.contains(row.variant.ref)) ||
+                        (it.meta.contains(row.variant.source, ignoreCase = true) && it.title.startsWith(row.variant.title))
+                } ?: false
+                SourceRow.Torrents -> isTorrent
+                else -> false
             }
         }
-
-        if (hidden > 0) {
-            items.add("Другие годы и части ($hidden)")
-            actions.add { showSourcePicker(allVariants, true) }
-        }
-        // the torrents belong to the main list only, not to the expanded "other years" one
-        if (!allYears) {
-            val isTorrent = torrentStream || baseMeta.contains("torr", ignoreCase = true)
-            items.add((if (isTorrent) "✓ " else "") + "Торренты (TorrServe)")
-            actions.add {
-                save()
-                startActivity(
-                    android.content.Intent(this, TorrentsActivity::class.java)
-                        .putExtra("name", mediaTitle)
-                        .putExtra("original", originalTitle)
-                        .putExtra("year", mediaYear)
-                        .putExtra("tv", isTv)
-                        .putExtra("poster", posterPath)
-                        .putExtra("tmdbId", tmdbId)
-                )
-                finish()
+        val items = sourceItems(
+            allVariants, mediaYear, isTv, allYears, mediaTitle, originalTitle,
+            separator = " • ", mark = "✓", current = playing,
+        )
+        val actions: List<() -> Unit> = items.map { item ->
+            when (val row = item.row) {
+                SourceRow.Back -> fun() { showSourcePicker(allVariants, false) }
+                is SourceRow.Release -> {
+                    val v = row.variant
+                    if (playing(row)) fun() {
+                        Toast.makeText(this, "Этот источник уже воспроизводится", Toast.LENGTH_SHORT).show()
+                    } else fun() { switchSource(v) }
+                }
+                is SourceRow.OtherYears -> fun() { showSourcePicker(allVariants, true) }
+                SourceRow.Torrents -> fun() {
+                    save()
+                    startActivity(
+                        android.content.Intent(this, TorrentsActivity::class.java)
+                            .putExtra("name", mediaTitle)
+                            .putExtra("original", originalTitle)
+                            .putExtra("year", mediaYear)
+                            .putExtra("tv", isTv)
+                            .putExtra("poster", posterPath)
+                            .putExtra("tmdbId", tmdbId)
+                    )
+                    finish()
+                }
             }
         }
 
         // showChoice marks the current item itself: the marks of the labels are dropped, so there is one tick, not two
-        showChoice(this, "Смена источника", items.map { it.removePrefix("✓ ") }, items.indexOfFirst { it.startsWith("✓") }) { which ->
+        showChoice(this, "Смена источника", items.map { it.label.removePrefix("✓ ") }, items.indexOfFirst { it.label.startsWith("✓") }) { which ->
             actions.getOrNull(which)?.invoke()
         }
     }
