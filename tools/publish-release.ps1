@@ -1,12 +1,31 @@
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [string]$Repo = "ko22009/ltv"
+    [string]$Repo = "ko22009/ltv",
+    [switch]$DryRun
 )
 
 # Publishes the release on GitHub without the gh CLI: tag v<Version> at the pushed HEAD, notes from
 # dist/release-notes.md, the APK and checksums attached. Run tools/release.ps1 and push the commit first.
 # The token comes from the git credential manager (the same one git push uses), it is never printed.
 $ErrorActionPreference = "Stop"
+
+# Only the section of the requested version goes into the release body; older sections stay in the file as an archive.
+function Get-NotesSection {
+    param([string]$Text, [string]$Version)
+    $lines = $Text -split "`r?`n"
+    $heading = "# LazyTV $Version"
+    $start = -1
+    $end = $lines.Count
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i].TrimEnd()
+        if ($line -like '# LazyTV *') {
+            if ($start -ge 0) { $end = $i; break }
+            if ($line -eq $heading) { $start = $i }
+        }
+    }
+    if ($start -lt 0) { throw "no release notes section for $Version" }
+    return (($lines[$start..($end - 1)] -join "`n").TrimEnd())
+}
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root "dist"
 $tag = "v$Version"
@@ -19,6 +38,9 @@ foreach ($p in @($apk, $sums, $notesFile)) { if (-not (Test-Path -LiteralPath $p
 $hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLower()
 $sumsText = [IO.File]::ReadAllText($sums, [Text.Encoding]::ASCII)
 if ($sumsText -notlike "$hash*LazyTV-$Version.apk*") { throw "SHA256SUMS.txt does not match $apk" }
+
+$notes = Get-NotesSection -Text ([IO.File]::ReadAllText($notesFile, [Text.Encoding]::UTF8)) -Version $Version
+if ($DryRun) { Write-Output $notes; exit 0 }
 
 # The tag is created by GitHub at this commit, so the commit has to be on the server already
 $sha = (& git -C $root rev-parse HEAD).Trim()
@@ -37,7 +59,6 @@ $headers = @{
     Accept = "application/vnd.github+json"
 }
 
-$notes = [IO.File]::ReadAllText($notesFile, [Text.Encoding]::UTF8)
 $payload = @{
     tag_name = $tag
     target_commitish = $sha
