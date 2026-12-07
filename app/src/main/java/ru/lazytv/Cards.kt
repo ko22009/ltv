@@ -276,10 +276,40 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
     /** Pending runtime fetch for this card, cancelled when the card scrolls off screen or is rebound. */
     var runtimeTask: java.util.concurrent.Future<*>? = null
 
+    /** The height of the rating plate: the series mark beside it is as tall (docs/design-system.md). */
+    private val ratingPlateHeight = RatingBadge.plateHeight(context, 16f * scale, px(10f), px(5f))
+
     /** The rating plate in the lower right corner of the poster (the same look as everywhere); hidden when TMDB has no rating. */
     private val rating = TextView(context).apply {
         RatingBadge.style(this, 16f * scale, px(10f), px(5f))
         visibility = View.GONE
+    }
+
+    /**
+     * The mark of a series: a small dark plate with the TV icon left of the rating. An element of its own, not a part of
+     * [RatingBadge]: the rating keeps its text and colour (docs/design-system.md).
+     */
+    private val series = ImageView(context).apply {
+        setImageDrawable(PathDrawable(MenuIcons.TV).apply {
+            setColorFilter(Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN)
+        })
+        // the icon is as tall as the rating text, the plate around it as tall as the rating plate
+        val pad = ((ratingPlateHeight - px(16f)) / 2).coerceAtLeast(0)
+        setPadding(pad, pad, pad, pad)
+        background = GradientDrawable().apply {
+            cornerRadius = px(SMALL_RADIUS).toFloat()
+            setColor(OVERLAY_DENSE)
+        }
+        visibility = View.GONE
+    }
+
+    /** The series mark and the rating stand side by side with the gap of the design; the pair keeps the rating's place in the corner. */
+    private val ratingRow = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isFocusable = false
+        addView(series, LayoutParams(ratingPlateHeight, ratingPlateHeight))
+        addView(rating, LayoutParams(-2, -2).apply { leftMargin = px(4f) })
     }
 
     private val info = LinearLayout(context).apply {
@@ -315,7 +345,7 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
                 bottomMargin = px(10f)
                 leftMargin = px(10f)
             })
-            addView(rating, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
+            addView(ratingRow, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
                 bottomMargin = px(10f)
                 rightMargin = px(10f)
             })
@@ -367,7 +397,7 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
 
     // the poster and the text plate are dimmed, the card itself and the tick badge are not
     private fun dim(value: Float, animated: Boolean) {
-        for (part in listOf<View>(poster, info, rating)) {
+        for (part in listOf<View>(poster, info, ratingRow)) {
             if (animated) part.animate().alpha(value).setDuration(150).start() else part.alpha = value
         }
     }
@@ -422,6 +452,7 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         val ratingLabel = RatingBadge.label(title.rating)
         rating.text = ratingLabel
         rating.visibility = if (ratingLabel != null) View.VISIBLE else View.GONE
+        series.visibility = if (title.tv) View.VISIBLE else View.GONE
     }
 
     /** The list answer has no runtime: it arrives later from the card details and is added to the year line. */
