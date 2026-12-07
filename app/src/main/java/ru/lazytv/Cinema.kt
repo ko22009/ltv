@@ -120,13 +120,13 @@ object Cinema {
     fun label(context: Context, px: (Float) -> Int): TextView = TextView(context).apply {
         setTextColor(0xE6FFFFFF.toInt())
         // the same size as the rating plate of the card: the two marks on one poster must read as one look
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14f).toFloat())
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, px(18f).toFloat())
         typeface = Typeface.DEFAULT_BOLD
         letterSpacing = 0.05f
         // the font padding is kept for the same reason as in the rating plate: without it the lower pixels are cut
         includeFontPadding = true
         gravity = Gravity.CENTER
-        setPadding(px(10f), px(5f), px(10f), px(5f))
+        setPadding(px(12f), px(8f), px(12f), px(8f))
         // a dark glass plate: the poster stays visible through it
         background = GradientDrawable().apply {
             setColor(OVERLAY_LIGHT)

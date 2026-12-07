@@ -205,9 +205,9 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
 
     /** The bookmark in the lower left corner of the poster: the title is saved in the favorites. The plate of the rating, with the icon instead of the text. */
     private val fav = TextView(context).apply {
-        val size = 16f * scale
-        RatingBadge.style(this, size, px(10f), px(5f))
-        height = RatingBadge.plateHeight(context, size, px(10f), px(5f))
+        val size = 18f * scale
+        RatingBadge.style(this, size, px(12f), px(8f))
+        height = RatingBadge.plateHeight(context, size, px(12f), px(8f))
         gravity = Gravity.CENTER_VERTICAL
         // the icon is as tall as the rating text, so the plate has the height of the rating plate
         val icon = PathDrawable(MenuIcons.BOOKMARK).apply {
@@ -277,11 +277,11 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
     var runtimeTask: java.util.concurrent.Future<*>? = null
 
     /** The height of the rating plate: the series mark beside it is as tall (docs/design-system.md). */
-    private val ratingPlateHeight = RatingBadge.plateHeight(context, 16f * scale, px(10f), px(5f))
+    private val ratingPlateHeight = RatingBadge.plateHeight(context, 18f * scale, px(12f), px(8f))
 
     /** The rating plate in the lower right corner of the poster (the same look as everywhere); hidden when TMDB has no rating. */
     private val rating = TextView(context).apply {
-        RatingBadge.style(this, 16f * scale, px(10f), px(5f))
+        RatingBadge.style(this, 18f * scale, px(12f), px(8f))
         visibility = View.GONE
     }
 
@@ -293,8 +293,9 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
         setImageDrawable(PathDrawable(MenuIcons.TV).apply {
             setColorFilter(Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN)
         })
-        // the icon is as tall as the rating text, the plate around it as tall as the rating plate
-        val pad = ((ratingPlateHeight - px(16f)) / 2).coerceAtLeast(0)
+        // the icon is 22 units; the plate itself is as tall as the rating plate, so the two marks stand evenly
+        val icon = px(22f)
+        val pad = ((ratingPlateHeight - icon) / 2).coerceAtLeast(0)
         setPadding(pad, pad, pad, pad)
         background = GradientDrawable().apply {
             cornerRadius = px(SMALL_RADIUS).toFloat()
