@@ -28,6 +28,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`. JDK лежит не в `C:\And
 - После перезапуска AVD пояс улетает в GMT, часы могут отставать на дни. Перед проверками дат синхронизировать:
   `adb -s emulator-5554 shell cmd alarm set-time $(date +%s)000` и `set-timezone Asia/Yekaterinburg`
   (в PowerShell: `[DateTimeOffset]::Now.ToUnixTimeSeconds()`); либо запускать холодно `emulator -avd tv -no-snapshot`.
+- На TV AVD сеть по умолчанию Ethernet (`eth0`), `svc wifi disable` доступ не отключает. Для offline-проверки блокируйте нужный хост прокси или поднимайте AVD без Ethernet; после проверки верните настройки сети.
 - TorrServe MatriX для торрентов ставится тем же APK (multi-ABI), сервер на `127.0.0.1:8090`, приложение видит его по умолчанию. Пробные данные: `DebugSeed` (`docs/workflow.md`).
 - Обход блокировок (`libciadpi.so`) на телефоне работает только нативной сборкой `arm64`: на эмуляторе телефона
   (`x86_64`) работает запасной путь через прокси приложения. Это ограничение эмулятора, на телефонах нативно.
