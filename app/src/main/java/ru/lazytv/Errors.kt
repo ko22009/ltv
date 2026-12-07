@@ -109,17 +109,38 @@ object Errors {
             Regex("response code: 5\\d\\d").containsMatchIn(m)
     }
 
-    /** Short technical tail for a catalog that did not load: the exception and the state of the bypass, to read off a photo of the screen. */
-    fun details(t: Throwable, host: String): String {
+    /** Short reason of a failure in plain words, the first half of [details] and of the plate line. */
+    fun reason(t: Throwable): String {
         val root = unwrap(t)
-        val reason = when (root) {
+        return when (root) {
             is SocketTimeoutException -> "таймаут"
             is UnknownHostException -> "адрес не найден (DNS)"
             is ConnectException -> "отказ соединения"
             else -> root.javaClass.simpleName + root.message?.let { ": " + it.take(60) }.orEmpty()
         }
-        return "$reason · " + Bypass.status(host)
     }
+
+    /**
+     * One compact technical line: the reason and the state of the bypass. Both parts are shortened on their own, so a
+     * long one never pushes the other out: the plate keeps the detail it was given.
+     */
+    fun detailLine(reason: String, status: String): String =
+        listOf(shorten(reason, REASON_MAX), shorten(status, STATUS_MAX))
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+
+    /** A plate line stays one line; the tail is cut with an ellipsis, not dropped together with the second part. */
+    private fun shorten(text: String, limit: Int): String {
+        val line = text.trim().replace(Regex("\\s+"), " ")
+        return if (line.length > limit) line.take(limit - 1).trimEnd() + "…" else line
+    }
+
+    private const val REASON_MAX = 80
+    // the longest stock line of DpiBypass.status("api.themoviedb.org") is 80: the decision tail is the whole point
+    private const val STATUS_MAX = 90
+
+    /** Short technical tail for a catalog that did not load: the exception and the state of the bypass, to read off a photo of the screen. */
+    fun details(t: Throwable, host: String): String = detailLine(reason(t), Bypass.status(host))
 
     /** Human-readable explanation of [t], one or two calm sentences without technical codes. */
     fun explain(t: Throwable): String {

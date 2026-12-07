@@ -323,6 +323,11 @@ object OfflineCover {
         cover.findViewWithTag<TextView?>("body")?.text =
             if (online) "Сервер каталога не отвечает.\nПриложение продолжит работу, как только связь с ним появится."
             else "Включите интернет.\nПриложение продолжит работу, как только связь появится."
+        // the same technical data the log gets from Errors.details, as a detail under the main words: the cause and what
+        // the bypass does for the catalogue; a broken diagnostic line must never take the plate down
+        val reason = if (online) "нет ответа сервера" else "нет сети"
+        val status = runCatching { Bypass.status(Bypass.TMDB_API) }.getOrDefault("")
+        cover.findViewWithTag<TextView?>("detail")?.text = Errors.detailLine(reason, status)
         // the close button only where there is some network: without any, nothing works under the plate
         val close = cover.findViewWithTag<android.view.View>("close")
         close?.visibility = if (online) android.view.View.VISIBLE else android.view.View.GONE
@@ -389,7 +394,15 @@ object OfflineCover {
             setTextColor(TEXT_MUTED)
             textSize = if (tv) 22f else 15f
             gravity = Gravity.CENTER
-            setPadding(0, (8 * density).toInt(), 0, (20 * density).toInt())
+            setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
+        })
+        column.addView(TextView(activity).apply {
+            tag = "detail"
+            // the technical line is a detail, not a second message: smaller and dimmer than the body
+            setTextColor(TEXT_DIM)
+            textSize = if (tv) 16f else 13f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, (20 * density).toInt())
         })
         column.addView(ProgressBar(activity).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) })
         column.addView(close, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (24 * density).toInt() })
