@@ -80,7 +80,6 @@ $apk = 'dist\LazyTV-<версия>.apk'
 - [docs/release.md](docs/release.md): версия, имя файла, выпуск через релизы GitHub, подпись, сайт.
 - [docs/design-system.md](docs/design-system.md): карточки, плитки, кнопки, иконки, сетки. Новый экран начинать отсюда.
 - [docs/remote-config.md](docs/remote-config.md): адреса источников из JSON-конфига вместо зашитых в код.
-- [docs/fixit.md](docs/fixit.md): известные проблемы.
 - [AGENTS.md](AGENTS.md): памятка для людей и агентов (правила коммитов, интерфейса, работы в Windows).
 
 ## Правила в двух строках
