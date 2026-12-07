@@ -59,8 +59,7 @@ fun playEpisode(
         android.widget.Toast.makeText(activity, "Загрузка серии…", android.widget.Toast.LENGTH_SHORT).show()
         Thread {
             val found = runCatching { episode.resolve() }.getOrDefault(emptyList())
-            activity.runOnUiThread {
-                if (activity.isFinishing) return@runOnUiThread
+            activity.onUi {
                 if (found.isEmpty()) android.widget.Toast.makeText(activity, "Не удалось получить ссылку на серию", android.widget.Toast.LENGTH_LONG).show()
                 else playEpisode(activity, variant, episodes, index, choose, mediaTitle, originalTitle, year, tv, poster, tmdbId)
             }
@@ -160,9 +159,10 @@ object PlaybackFallback {
             asking.start()
             asking.join(6000)
             val episodes = answer.get()
-            activity.runOnUiThread {
-                busy = false
-                if (activity.isFinishing) return@runOnUiThread
+            // busy is cleared outside onUi: when the player is already closing onUi skips its block, and busy left true
+            // would turn the fallback off for the next start
+            busy = false
+            activity.onUi {
                 if (episodes.isNullOrEmpty()) {
                     if (!next(activity, id)) android.widget.Toast.makeText(activity, "Другие источники тоже не открылись", android.widget.Toast.LENGTH_LONG).show()
                 } else {
