@@ -123,41 +123,6 @@ private fun drawSkeletonBand(
 }
 
 /**
- * The grey plate with the same running band as a skeleton card: it fills the place of a picture that is still on the
- * way (the film's backdrop on the card screen). The caller shows it after a short delay, so a cached picture never
- * flashes it, and hides it on the error as well: the plain stub is the error state, not an endless loader.
- */
-class SkeletonBackdrop(context: Context) : View(context) {
-    private var phase = 0f
-    private val sweep = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1400
-        repeatCount = android.animation.ValueAnimator.INFINITE
-        interpolator = android.view.animation.LinearInterpolator()
-        addUpdateListener { phase = it.animatedValue as Float; invalidate() }
-    }
-    private val bandPaint = android.graphics.Paint()
-
-    init {
-        background = GradientDrawable().apply { setColor(PLATE_FILL) }
-    }
-
-    override fun dispatchDraw(canvas: android.graphics.Canvas) {
-        super.dispatchDraw(canvas)
-        drawSkeletonBand(canvas, bandPaint, width, height, phase)
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        sweep.start()
-    }
-
-    override fun onDetachedFromWindow() {
-        sweep.cancel()
-        super.onDetachedFromWindow()
-    }
-}
-
-/**
  * Card of a title in a list: the poster, then the name, and under it the year with the rating on the right.
  * The rating is no bigger than the year — the poster stays the main thing on the screen.
  */

@@ -141,9 +141,9 @@ class DetailsActivity : Activity() {
         banner.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
         // a light dim on the frame: the white logo and the buttons stay readable on a bright still
         banner.addView(View(this).apply { setBackgroundColor(OVERLAY_SOFT) }, FrameLayout.LayoutParams(-1, -1))
-        // the skeleton plate of the backdrop: shown only when the picture is slow, hidden on the picture or on the error
-        backdropSkeleton = SkeletonBackdrop(this).apply { visibility = View.GONE }
-        banner.addView(backdropSkeleton, FrameLayout.LayoutParams(-1, -1))
+        // the spinner of the backdrop: shown only when the picture is slow, hidden on the picture or on the error
+        backdropSpinner = Spinner(this, dp(SPINNER_IMAGE)).apply { visibility = View.GONE }
+        banner.addView(backdropSpinner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         if (mobile) {
             // on a phone the banner is a rounded card under the back button: a gallery icon in the middle,
             // the number of the frame in the corner and the dots at the bottom
@@ -191,7 +191,10 @@ class DetailsActivity : Activity() {
         }
 
         // the carousel keeps its own order and timer; the banner views it drives are made above (the counter and the dots are phone only)
-        slideshow = BackdropSlideshow(this, backdrop, if (mobile) bannerCounter else null, if (mobile) bannerDots else null) { dp(it) }
+        slideshow = BackdropSlideshow(
+            this, backdrop, if (mobile) bannerCounter else null, if (mobile) bannerDots else null, { dp(it) },
+            onLoading = { showBackdropLoading() }, onLoaded = { hideBackdropLoading() },
+        )
         val passedBackdrop = intent.getStringExtra("backdrop") ?: title.backdrop
         if (!passedBackdrop.isNullOrEmpty()) {
             loadBackdrop(passedBackdrop)
@@ -670,35 +673,40 @@ class DetailsActivity : Activity() {
         if (::overviewView.isInitialized) overviewView.visibility = View.VISIBLE
     }
 
-    private var backdropSkeletonTask: Runnable? = null
+    private var backdropLoadingTask: Runnable? = null
 
-    private fun showBackdropSkeleton() {
-        backdropSkeletonTask?.let { backdropSkeleton.removeCallbacks(it) }
-        // a cached picture comes in a few frames: the plate must not flash for it
-        val task = Runnable { backdropSkeleton.visibility = View.VISIBLE }
-        backdropSkeletonTask = task
-        backdropSkeleton.postDelayed(task, 200L)
+    /** The spinner of the backdrop appears only when the picture is slow: a cached frame must not flash it (200 ms). */
+    private fun showBackdropLoading() {
+        backdropLoadingTask?.let { backdropSpinner.removeCallbacks(it) }
+        val task = Runnable { backdropSpinner.visibility = View.VISIBLE }
+        backdropLoadingTask = task
+        backdropSpinner.postDelayed(task, 200L)
     }
 
-    private fun hideBackdropSkeleton() {
-        backdropSkeletonTask?.let { backdropSkeleton.removeCallbacks(it) }
-        backdropSkeletonTask = null
-        backdropSkeleton.visibility = View.GONE
+    private fun hideBackdropLoading() {
+        backdropLoadingTask?.let { backdropSpinner.removeCallbacks(it) }
+        backdropLoadingTask = null
+        backdropSpinner.visibility = View.GONE
     }
 
     private fun loadBackdrop(backdropPath: String) {
         currentBackdrop = backdropPath
-        showBackdropSkeleton()
+        showBackdropLoading()
         val started = System.currentTimeMillis()
-        Glide.with(this).load("https://image.tmdb.org/t/p/w1280$backdropPath")
+        val url = "https://image.tmdb.org/t/p/w1280$backdropPath"
+        Glide.with(this).load(url)
             .listener(object : RequestListener<Drawable> {
                 override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                    hideBackdropSkeleton()
+                    hideBackdropLoading()
+                    // the stub under the frame is the error state: the frame must not stay fully transparent
+                    backdrop.alpha = 1f
                     return false
                 }
 
                 override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
-                    hideBackdropSkeleton()
+                    hideBackdropLoading()
+                    // the carousel starts its counter from this picture, not from an arbitrary first frame
+                    if (::slideshow.isInitialized) slideshow.noteShown(url, resource)
                     android.util.Log.i("LazyTV", "backdrop $backdropPath: $dataSource, ${System.currentTimeMillis() - started} ms")
                     backdrop.animate().alpha(1f).setDuration(250).start()
                     return false
@@ -721,7 +729,7 @@ class DetailsActivity : Activity() {
                 loadBackdrop(backdropPath)
             }
         } else if (currentBackdrop.isEmpty()) {
-            hideBackdropSkeleton()
+            hideBackdropLoading()
         }
         fun hasCyrillic(s: String) = s.any { it in 'А'..'я' || it == 'ё' || it == 'Ё' }
         // the list gave the title in its own script (hindi...) while TMDB has the Russian one: that is the heading, for us;
@@ -787,7 +795,7 @@ class DetailsActivity : Activity() {
                 originalTitle = d?.originalTitle.orEmpty()
                 if (d == null) {
                     onUi {
-                        hideBackdropSkeleton(); hideSkeletons()
+                        hideBackdropLoading(); hideSkeletons()
                         // no details: the year of the list is all there is, shown as it is
                         tablePending = false
                         fillTable(table, withDashes(factRows(baseRows)))
@@ -945,7 +953,7 @@ class DetailsActivity : Activity() {
     private lateinit var posterView: ImageView
     private lateinit var posterSpinner: Spinner
     private lateinit var backdrop: ImageView
-    private lateinit var backdropSkeleton: SkeletonBackdrop
+    private lateinit var backdropSpinner: Spinner
     private var currentBackdrop = ""
     private var firstDirectorLink: View? = null
     private var firstCastCard: View? = null
@@ -1018,7 +1026,7 @@ class DetailsActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        hideBackdropSkeleton()
+        hideBackdropLoading()
         if (::slideshow.isInitialized) slideshow.stop()
     }
 
@@ -1163,6 +1171,11 @@ class DetailsActivity : Activity() {
         }
     }
 
+    /** The first press may wait for the torrent search when no site has the title: an empty list is not the answer yet. */
+    private val torrentWaitMs = 8_000L
+    /** The first release is asked for its videos a little longer: a fresh card has no warm cache yet. */
+    private val episodeWaitMs = 10_000L
+
     /** Waits for the background site search if the user clicks "Смотреть" immediately on opening the card. */
     private fun startWatching(name: String) {
         if (opening) return
@@ -1170,10 +1183,15 @@ class DetailsActivity : Activity() {
             openTorrents(name)
             return
         }
-        if (quickReady.count > 0) {
+        val best = Sources.best(variants, currentTitle.year, currentTitle.tv, listOf(name, originalTitle))
+        if (quickReady.count > 0 || best == null) {
             setWatchLoading(true)
             Thread {
                 awaitSources()
+                // no site for the title: give the torrent search the same chance before opening an empty list
+                if (Sources.best(variants, currentTitle.year, currentTitle.tv, listOf(name, originalTitle)) == null) {
+                    awaitTorrents(startTorrentSearch(name), torrentWaitMs)
+                }
                 onUi {
                     setWatchLoading(false)
                     openDefaultVariant(name)
@@ -1182,6 +1200,17 @@ class DetailsActivity : Activity() {
             return
         }
         openDefaultVariant(name)
+    }
+
+    /** Blocks the background press thread until the torrent search finds a row or finishes, but not longer than [timeoutMs]. */
+    private fun awaitTorrents(job: TorrentPrefetch.Job, timeoutMs: Long): Boolean {
+        val until = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < until) {
+            if (job.rows.isNotEmpty()) return true
+            if (job.done) return false
+            Thread.sleep(100)
+        }
+        return job.rows.isNotEmpty()
     }
 
     /**
@@ -1232,27 +1261,31 @@ class DetailsActivity : Activity() {
         if (opening) return
         setWatchLoading(true)
         Thread {
-            // a silent site (white list) must not hold the button: after 6 s the next source is tried; the slow request goes on in
-            // the background and fills the cache, so the record is not thrown away for good
+            // a silent site (white list) must not hold the button forever: after episodeWaitMs the person gets a choice;
+            // the slow request goes on in the background and fills the cache, so the record is not thrown away for good
             val answer = java.util.concurrent.atomic.AtomicReference<List<Episode>?>(null)
             val asking = Thread { answer.set(runCatching { Sources.episodesCached(v) }.getOrNull()) }
             asking.start()
-            asking.join(6000)
+            asking.join(episodeWaitMs)
             val timedOut = asking.isAlive
             val episodes = answer.get()
             onUi {
                 setWatchLoading(false)
                 if (episodes.isNullOrEmpty()) {
-                    if (timedOut) variants = variants.filterNot { it.sourceId == v.sourceId && it.ref == v.ref } else excludeVariant(v)
-                    Toast.makeText(
-                        this, if (timedOut) "Источник ${v.source} не отвечает" else "В источнике ${v.source} нет видео, запись исключена",
-                        Toast.LENGTH_SHORT,
-                    ).show()
                     val targetName = currentName.ifEmpty { currentTitle.name }
-                    if (fromDefault) {
-                        openDefaultVariant(targetName)
-                    } else {
+                    if (timedOut) {
+                        // the request goes on in the background and fills the cache; dropping a slow source here would
+                        // report "nothing found" on the first press and only work on the second one
+                        Toast.makeText(this, "Источник ${v.source} не отвечает, попробуйте ещё раз", Toast.LENGTH_SHORT).show()
                         showSourceDialog(targetName)
+                    } else {
+                        excludeVariant(v)
+                        Toast.makeText(this, "В источнике ${v.source} нет видео, запись исключена", Toast.LENGTH_SHORT).show()
+                        if (fromDefault) {
+                            openDefaultVariant(targetName)
+                        } else {
+                            showSourceDialog(targetName)
+                        }
                     }
                     return@onUi
                 }
@@ -1317,10 +1350,10 @@ class DetailsActivity : Activity() {
         if (variants.isEmpty() || Settings.string(this, Settings.SOURCE_MODE, "sites") == "torrents") startTorrentSearch(name)
     }
 
-    private fun startTorrentSearch(name: String) {
+    private fun startTorrentSearch(name: String): TorrentPrefetch.Job {
         val title = currentTitle
         val query = if (title.tv || title.year.isEmpty()) name else "$name ${title.year}"
-        TorrentPrefetch.start(applicationContext, query, name, originalTitle)
+        return TorrentPrefetch.start(applicationContext, query, name, originalTitle)
     }
 
     private fun openTorrents(name: String) {

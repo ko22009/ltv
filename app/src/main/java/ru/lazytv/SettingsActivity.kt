@@ -194,6 +194,8 @@ open class SettingsScreen : Fragment() {
     private val sectionIds = HashMap<String, Long>()
     private var nextId = 1L
     private lateinit var list: LinearLayout
+    /** Id of the Google sign-in attempt started from this screen: a destroyed screen stops only its own attempt. */
+    private var googleAttempt = 0L
 
     /** Request codes of the two file dialogs: a backup is written to the picked file, or read from it. */
     private val requestSave = 7001
@@ -371,6 +373,19 @@ open class SettingsScreen : Fragment() {
             row.spinner?.let { (view as LinearLayout).removeView(it) }
             row.spinner = null
         }
+    }
+
+    override fun onDestroyView() {
+        // the screen may go away while the code request still runs: the row must not stay blocked for the next visit
+        rows.firstOrNull { it.busy }?.let { setBusy(it, false) }
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        // a screen that is destroyed stops its own code request; a screen merely stopped (the browser over it) keeps it.
+        // The id guard means a late destroy cannot kill an attempt that a newer screen already started.
+        if (googleAttempt != 0L) Sync.cancel(googleAttempt)
+        super.onDestroy()
     }
 
     /** Draws the rows of the section; each row keeps its views, so a change redraws only its own texts. */
@@ -746,13 +761,13 @@ open class SettingsScreen : Fragment() {
         if (row.busy) return
         val ctx = requireContext()
         val act = requireActivity()
-        // the row takes no second press until the code is shown or the attempt ends; a network drop in the polling
-        // never ends the attempt, so the spinner lives as long as the request does (Sync.link)
+        // the row takes no second press while the request runs; the spinner goes away when the code is shown (onCode)
+        // or the attempt ends. A network drop in the polling never ends the attempt (Sync.sendWithRetry).
         setBusy(row, true)
         toast("Запрашиваем код у Google…")
         var dialog: android.app.Dialog? = null
         runCatching {
-            Sync.link(ctx, onCode = { code ->
+            googleAttempt = Sync.link(ctx, onCode = { code ->
                 setBusy(row, false)
                 if (!isAdded || act.isFinishing) return@link
                 val buttons = mutableListOf<DialogButton>()

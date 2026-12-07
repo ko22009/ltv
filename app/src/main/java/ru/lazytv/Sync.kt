@@ -15,7 +15,39 @@ private const val MAX_NETWORK_RETRIES = 6
 
 /** Pause before the next poll after a network drop, or null when the tries are used up (never a tight loop). */
 internal fun pollRetryDelay(interval: Int, failures: Int): Int? =
-    if (failures > MAX_NETWORK_RETRIES) null else (interval + 5).coerceAtMost(30)
+    if (failures > MAX_NETWORK_RETRIES) null else maxOf(interval, (interval + 5).coerceAtMost(30))
+
+/**
+ * Sends one poll request, retrying a transient network drop with a slightly wider pause that never gets shorter than
+ * the server interval. The tries end at [MAX_NETWORK_RETRIES] or at [until]; protocol errors and every other exception
+ * are passed up at once. Returns null when [active] turns false or the deadline passes before an answer.
+ * The injected [now], [active], [pause] and [send] keep the retry policy testable without real sleeping or network.
+ */
+internal fun <T> sendWithRetry(
+    interval: Int,
+    until: Long,
+    now: () -> Long,
+    active: () -> Boolean,
+    pause: (Long) -> Unit,
+    send: () -> T,
+): T? {
+    var delay = interval
+    var failures = 0
+    while (now() < until) {
+        if (!active()) return null
+        pause(delay * 1000L)
+        if (!active() || now() >= until) return null
+        try {
+            return send()
+        } catch (t: Throwable) {
+            if (!active()) return null
+            if (!Errors.isNetwork(t)) throw t
+            failures++
+            delay = pollRetryDelay(delay, failures) ?: throw t
+        }
+    }
+    return null
+}
 
 /**
  * Bookmarks, watch history, watched marks, search history and some settings shared between the person's devices through
@@ -124,24 +156,37 @@ object Sync {
 
     // ---- sign-in -----------------------------------------------------------------------------------------------
 
-    @Volatile private var canceled = false
+    /**
+     * Id of the sign-in attempt in flight: a new link or a cancel makes the previous thread stop calling back, so two
+     * attempts never live side by side (a screen left and opened again cannot start a second device code).
+     */
+    @Volatile private var attempt = 0L
 
-    /** Stops the code polling of a sign-in the person closed (the code itself loses its power after a while anyway). */
-    fun cancel() {
-        canceled = true
+    /** True while [id] is still the current attempt; callbacks of an older attempt do nothing. */
+    private fun active(id: Long) = attempt == id
+
+    /**
+     * Stops the code polling of a sign-in the person closed (the code itself loses its power after a while anyway).
+     * With [id] only that attempt is stopped: a newer one is not killed by a screen that dies late.
+     */
+    fun cancel(id: Long? = null) {
+        if (id == null || id == attempt) attempt++
     }
 
     /**
      * Starts the code sign-in and polls in the background. [onCode] gets the code to show; [onDone] gets null after the
-     * link worked or a short explanation of what went wrong. Both are called on the main thread.
+     * link worked or a short explanation of what went wrong. Both are called on the main thread. A new call supersedes
+     * an older attempt: only the newest one shows a code and stores tokens.
      */
-    fun link(context: Context, onCode: (String) -> Unit, onDone: (String?) -> Unit) {
+    fun link(context: Context, onCode: (String) -> Unit, onDone: (String?) -> Unit): Long {
         val app = context.applicationContext
-        canceled = false
+        // link and cancel are called from the main thread, so a plain increment is enough for the worker's reads
+        val id = ++attempt
         Thread {
-            val reason = runCatching { poll(app, onCode) }.exceptionOrNull()?.let { failure(it) }
-            if (!canceled) main { onDone(reason) }
+            val reason = runCatching { poll(app, id, onCode) }.exceptionOrNull()?.let { failure(it) }
+            main { if (active(id)) onDone(reason) }
         }.start()
+        return id
     }
 
     /** True when the text has Russian letters: a line written here for the person, not a system message. */
@@ -164,35 +209,38 @@ object Sync {
     }
 
     /** Asks Google for a code, shows it and waits for the person to type it on a phone; stores the tokens on success. */
-    private fun poll(context: Context, onCode: (String) -> Unit) {
+    private fun poll(context: Context, id: Long, onCode: (String) -> Unit) {
+        if (!active(id)) return
         val reply = send(DEVICE_URL, "POST", form(mapOf("client_id" to clientId(), "scope" to SCOPE)), FORM, null)
+        // another link took over while the code was being requested: its answer is not ours to show or store
+        if (!active(id)) return
         val body = JSONObject(reply.text.ifEmpty { "{}" })
         if (reply.code !in 200..299) throw IllegalStateException(problem(body, reply.code))
         val device = body.getString("device_code")
         var interval = body.optInt("interval", 5).coerceAtLeast(1)
         val until = System.currentTimeMillis() + body.optLong("expires_in", 1800L) * 1000L
-        main { onCode(body.getString("user_code")) }
-        var networkFailures = 0
+        main { if (active(id)) onCode(body.getString("user_code")) }
+        val fields = mutableMapOf(
+            "client_id" to clientId(),
+            "device_code" to device,
+            "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+        )
+        if (clientSecret().isNotEmpty()) fields["client_secret"] = clientSecret()
         while (System.currentTimeMillis() < until) {
-            if (canceled) return
-            Thread.sleep(interval * 1000L)
-            val fields = mutableMapOf(
-                "client_id" to clientId(),
-                "device_code" to device,
-                "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
-            )
-            if (clientSecret().isNotEmpty()) fields["client_secret"] = clientSecret()
-            val answer = try {
-                send(TOKEN_URL, "POST", form(fields), FORM, null)
-            } catch (t: Throwable) {
-                // a dropped connection while the person is still confirming the code on the phone is not a failed
-                // sign-in: retry quietly, widening the pause a little, until the code expires or the tries are used up
-                if (canceled) return
-                if (!Errors.isNetwork(t)) throw t
-                interval = pollRetryDelay(interval, ++networkFailures) ?: throw t
-                continue
+            if (!active(id)) return
+            val answer = sendWithRetry(
+                interval = interval,
+                until = until,
+                now = { System.currentTimeMillis() },
+                active = { active(id) },
+                pause = { Thread.sleep(it) },
+            ) { send(TOKEN_URL, "POST", form(fields), FORM, null) } ?: run {
+                // canceled or the code expired: only the current attempt reports the timeout
+                if (!active(id)) return
+                throw IllegalStateException("Код не введён за отведённое время, начните заново")
             }
-            networkFailures = 0
+            // a new attempt took over while the answer was on its way: do not mix its tokens with this one
+            if (!active(id)) return
             val tokens = JSONObject(answer.text.ifEmpty { "{}" })
             when (val error = tokens.optString("error")) {
                 "" -> {
