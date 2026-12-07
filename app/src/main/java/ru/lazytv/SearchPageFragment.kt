@@ -29,7 +29,7 @@ data class TorrentQuery(val query: String)
  * The search page of the menu, in the LazyMedia layout: microphone and torrent-mode buttons next to the input, the search
  * history with "clear", and the found titles below. In torrent mode the phrase goes straight to the
  * torrent list. While no phrase is typed the grid shows the viewing history, which can be edited in place.
- * The cards are the ones of the rest of the app ([CardPresenter], [MoreTilePresenter]), not their own copies.
+ * The cards are the ones of the rest of the app ([CardPresenter]), not their own copies.
  */
 class SearchPageFragment : Fragment() {
     private lateinit var loader: LoadingView

@@ -1,16 +1,6 @@
 package ru.lazytv
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
 
 /**
  * One catalog list as TMDB pages: which category and sort order the row came from, and its filter.
@@ -46,55 +36,4 @@ data class MoreTile(val title: String, val category: String = "", val sort: Stri
         /** How many pages in a row may hold only watched titles before the row gives up. */
         private const val MAX_SKIPPED_PAGES = 5
     }
-}
-
-/** The tile has the size of a title card, so the row keeps its height; focused, it is painted like the active left-menu item. */
-class MoreTilePresenter(private val cardScale: Float = CARD_SCALE) : Presenter() {
-    override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
-        val scale = parent.context.uiScale() * cardScale
-        fun px(v: Float) = (v * scale).toInt()
-        val context = parent.context
-        val tile = LinearLayout(context)
-        tile.orientation = LinearLayout.VERTICAL
-        tile.gravity = Gravity.CENTER
-        tile.isFocusable = true
-        tile.isFocusableInTouchMode = true
-        tile.layoutParams = ViewGroup.MarginLayoutParams(px(240f), px(TITLE_POSTER_HEIGHT) + px(TITLE_INFO_HEIGHT)).apply {
-            rightMargin = px(17f)
-            topMargin = px(8f)
-            bottomMargin = px(8f)
-        }
-        // the focused tile has the colour of the focused item of the left menu (#0F766E) and a white icon
-        fun plate(color: Int) = GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = px(TITLE_CARD_RADIUS).toFloat()
-        }
-        tile.background = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), plate(FOCUS_FILL))
-            addState(intArrayOf(), plate(PLATE_FILL))
-        }
-        tile.elevation = 0f
-        tile.addView(ImageView(context).apply {
-            isDuplicateParentStateEnabled = true
-            setImageDrawable(PathDrawable(MenuIcons.LINK))
-            imageTintList = cursorColors(context, Color.WHITE)
-        }, LinearLayout.LayoutParams(px(64f), px(64f)))
-        // only the name of the row, as written over it
-        tile.addView(TextView(context).apply {
-            tag = "caption"
-            isDuplicateParentStateEnabled = true
-            setTextColor(cursorColors(context, Color.WHITE))
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 20f * scale)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(px(12f), px(14f), px(12f), 0)
-        })
-        return ViewHolder(tile)
-    }
-
-    override fun onBindViewHolder(holder: ViewHolder, item: Any) {
-        holder.view.findViewWithTag<TextView>("caption").text = (item as MoreTile).title.substringAfter(": ")
-    }
-
-    override fun onUnbindViewHolder(holder: ViewHolder) {}
 }
