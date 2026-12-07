@@ -179,6 +179,10 @@ class SettingRow(
 ) {
     var descView: TextView? = null
     var toggle: Switch? = null
+    /** BUTTON: the row itself and its inline spinner while a request runs; a busy row takes no second press. */
+    var view: View? = null
+    var spinner: View? = null
+    var busy: Boolean = false
 }
 
 /**
@@ -224,8 +228,10 @@ open class SettingsScreen : Fragment() {
         rows.add(SettingRow(newId(), RowKind.INFO, title, description))
     }
 
-    private fun button(title: String, description: String = "", action: () -> Unit) {
-        rows.add(SettingRow(newId(), RowKind.BUTTON, title, description, action = action))
+    private fun button(title: String, description: String = "", action: () -> Unit): SettingRow {
+        val row = SettingRow(newId(), RowKind.BUTTON, title, description, action = action)
+        rows.add(row)
+        return row
     }
 
     private fun label(value: CharSequence, size: Float, color: Int, bold: Boolean = false) = TextView(requireContext()).apply {
@@ -333,6 +339,7 @@ open class SettingsScreen : Fragment() {
                 row.toggle = toggle
                 addView(toggle, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(12) })
             }
+            row.view = this
             if (focusable) {
                 isFocusable = true
                 isClickable = true
@@ -342,6 +349,27 @@ open class SettingsScreen : Fragment() {
                     event.action == KeyEvent.ACTION_DOWN && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)
                 }
             }
+        }
+    }
+
+    /**
+     * Blocks a button row while its request runs and shows the inline spinner there, so the same button cannot start a
+     * second request. Every end path (code shown, done, error, a screen left meanwhile) calls it with false again.
+     */
+    private fun setBusy(row: SettingRow, busy: Boolean) {
+        if (row.busy == busy) return
+        row.busy = busy
+        val view = row.view ?: return
+        view.isEnabled = !busy
+        view.isFocusable = !busy
+        view.isClickable = !busy
+        if (busy) {
+            val spinner = Spinner(view.context, px(SPINNER_INLINE))
+            row.spinner = spinner
+            (view as LinearLayout).addView(spinner, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(12) })
+        } else {
+            row.spinner?.let { (view as LinearLayout).removeView(it) }
+            row.spinner = null
         }
     }
 
@@ -359,6 +387,7 @@ open class SettingsScreen : Fragment() {
     }
 
     private fun clicked(row: SettingRow) {
+        if (row.busy) return
         val ctx = requireContext()
         when (row.kind) {
             RowKind.CHECK -> {
@@ -535,7 +564,8 @@ open class SettingsScreen : Fragment() {
             button("Синхронизировать сейчас", "Закладки, история, отметки просмотра, поиск и часть настроек") { syncNow() }
             button("Отключить Google", "Данные на Диске останутся, устройство перестанет синхронизироваться") { unlinkGoogle() }
         } else {
-            button("Подключить Google", "Приложение покажет код, его нужно ввести на телефоне") { connectGoogle() }
+            lateinit var connectRow: SettingRow
+            connectRow = button("Подключить Google", "Приложение покажет код, его нужно ввести на телефоне") { connectGoogle(connectRow) }
         }
 
         section("О приложении")
@@ -712,36 +742,48 @@ open class SettingsScreen : Fragment() {
     private fun downloadTorrServe() = Links.open(requireActivity(), TorrServe.DOWNLOAD)
 
     /** Google's code flow: the code is shown on this device, the person types it on a phone. */
-    private fun connectGoogle() {
+    private fun connectGoogle(row: SettingRow) {
+        if (row.busy) return
         val ctx = requireContext()
         val act = requireActivity()
+        // the row takes no second press until the code is shown or the attempt ends; a network drop in the polling
+        // never ends the attempt, so the spinner lives as long as the request does (Sync.link)
+        setBusy(row, true)
         toast("Запрашиваем код у Google…")
         var dialog: android.app.Dialog? = null
-        Sync.link(ctx, onCode = { code ->
-            if (!isAdded || act.isFinishing) return@link
-            val buttons = mutableListOf<DialogButton>()
-            if (ctx.isMobileUi()) {
-                // the page takes the code in the address, so nothing has to be typed on the phone
-                buttons.add(DialogButton("Открыть страницу Google") { Links.open(act, googlePage(code)) })
-                buttons.add(DialogButton("Скопировать код", closes = false) {
-                    val clip = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clip.setPrimaryClip(android.content.ClipData.newPlainText("Код Google", code))
-                    toast("Код скопирован")
-                })
-            }
-            buttons.add(DialogButton("Отмена") { Sync.cancel() })
-            dialog = showMessage(act, "Вход в Google", content = googleCode(ctx, code), buttons = buttons)
-        }, onDone = { problem ->
-            dialog?.dismiss()
-            if (isAdded && !act.isFinishing) {
-                if (problem == null) {
-                    toast("Google подключён")
-                    act.recreate()
-                } else {
-                    toast(problem)
+        runCatching {
+            Sync.link(ctx, onCode = { code ->
+                setBusy(row, false)
+                if (!isAdded || act.isFinishing) return@link
+                val buttons = mutableListOf<DialogButton>()
+                if (ctx.isMobileUi()) {
+                    // the page takes the code in the address, so nothing has to be typed on the phone
+                    buttons.add(DialogButton("Открыть страницу Google") { Links.open(act, googlePage(code)) })
+                    buttons.add(DialogButton("Скопировать код", closes = false) {
+                        val clip = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clip.setPrimaryClip(android.content.ClipData.newPlainText("Код Google", code))
+                        toast("Код скопирован")
+                    })
                 }
-            }
-        })
+                buttons.add(DialogButton("Отмена") { Sync.cancel() })
+                dialog = showMessage(act, "Вход в Google", content = googleCode(ctx, code), buttons = buttons)
+            }, onDone = { problem ->
+                setBusy(row, false)
+                dialog?.dismiss()
+                if (isAdded && !act.isFinishing) {
+                    if (problem == null) {
+                        toast("Google подключён")
+                        act.recreate()
+                    } else {
+                        toast(problem)
+                    }
+                }
+            })
+        }.onFailure {
+            // the button must not stay blocked if the flow could not even start
+            setBusy(row, false)
+            toast("Не удалось начать подключение: ${Errors.explain(it)}")
+        }
     }
 
     private fun googlePage(code: String) = "https://www.google.com/device?user_code=" + code

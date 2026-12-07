@@ -6,8 +6,10 @@ import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import ru.lazytv.Cinema
 import ru.lazytv.RatingBadge
+import ru.lazytv.SMALL_RADIUS
 import ru.lazytv.Title
 import ru.lazytv.Watched
+import ru.lazytv.styleSeriesMark
 import ru.lazytv.databinding.ItemMobileTitleCardBinding
 import ru.lazytv.showPoster
 
@@ -103,11 +105,19 @@ class MobileTitleAdapter(
         init {
             // the same plate as on the TV and on the poster of the title card
             val d = binding.root.resources.displayMetrics.density
+            val plateHeight = RatingBadge.plateHeight(binding.root.context, 12f * d, (8 * d).toInt(), (4 * d).toInt())
             RatingBadge.style(binding.cardRating, 12f * d, (8 * d).toInt(), (4 * d).toInt())
             binding.cardSpinnerHolder.addView(ru.lazytv.Spinner(binding.root.context, (ru.lazytv.SPINNER_CARD * d).toInt()))
+            // the series mark beside the rating: as tall as the rating plate, the colour of the TV card; the icon is
+            // smaller than the TV one (16 instead of 22), as the phone card is smaller
+            styleSeriesMark(binding.cardSeries, plateHeight, (16 * d).toInt(), SMALL_RADIUS * d)
+            (binding.cardSeries.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
+                width = plateHeight
+                height = plateHeight
+            }
             // the plate of the rating (same size and padding) with the bookmark icon as tall as the rating text
             RatingBadge.style(binding.cardFavorite, 12f * d, (8 * d).toInt(), (4 * d).toInt())
-            binding.cardFavorite.height = RatingBadge.plateHeight(binding.root.context, 12f * d, (8 * d).toInt(), (4 * d).toInt())
+            binding.cardFavorite.height = plateHeight
             binding.cardFavorite.gravity = android.view.Gravity.CENTER_VERTICAL
             binding.cardFavorite.setCompoundDrawables(ru.lazytv.PathDrawable(ru.lazytv.MenuIcons.BOOKMARK).apply {
                 setColorFilter(android.graphics.Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN)
@@ -130,6 +140,7 @@ class MobileTitleAdapter(
             binding.cardTitle.alpha = watchedAlpha
             binding.cardSubtitle.alpha = watchedAlpha
             binding.cardRating.alpha = watchedAlpha
+            binding.cardSeries.alpha = watchedAlpha
             binding.cardFavorite.alpha = watchedAlpha
             binding.cardCinemaBadge.alpha = watchedAlpha
             binding.cardWatched.visibility = if (watchedAlpha < 1f) View.VISIBLE else View.GONE
@@ -142,7 +153,7 @@ class MobileTitleAdapter(
             binding.cardPoster.setImageDrawable(null)
             binding.cardSpinnerHolder.visibility = View.GONE
             listOf(binding.cardPoster, binding.cardTitle, binding.cardSubtitle).forEach { it.alpha = 1f }
-            listOf(binding.cardRating, binding.cardFavorite, binding.cardCinemaBadge, binding.cardWatched).forEach { it.visibility = View.GONE }
+            listOf(binding.cardRating, binding.cardSeries, binding.cardFavorite, binding.cardCinemaBadge, binding.cardWatched).forEach { it.visibility = View.GONE }
             fun bar(text: Int) = android.text.SpannableString(" ".repeat(text)).apply {
                 setSpan(android.text.style.BackgroundColorSpan(ru.lazytv.PLATE_FILL), 0, length, 0)
             }
@@ -166,6 +177,8 @@ class MobileTitleAdapter(
             val ratingLabel = RatingBadge.label(title.rating)
             binding.cardRating.text = ratingLabel
             binding.cardRating.visibility = if (ratingLabel != null) View.VISIBLE else View.GONE
+            // the series mark, as on the TV card: left of the rating, hidden for a film
+            binding.cardSeries.visibility = if (title.tv) View.VISIBLE else View.GONE
 
             // Cinema badge
             val cinemaCaption = Cinema.caption(title)

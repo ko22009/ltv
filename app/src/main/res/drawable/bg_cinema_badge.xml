@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the semi-transparent rounded plate of the "В КИНО"/"СКОРО" label over a poster on a phone (the TV label draws it in Cinema.label) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/overlay_light" />
+    <corners android:radius="6dp" />
+</shape>

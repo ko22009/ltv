@@ -40,6 +40,24 @@ const val CARD_SCALE = 0.74f
 /** Card scale for a phone grid of [columns] columns: the card (240 units wide) fills its cell of the 480-unit screen, so nothing is clipped at the right. */
 fun mobileCardScale(columns: Int) = ((480f - 32f) / columns - 6f) / 240f
 
+/**
+ * The mark of a series: a dark plate with the TV icon, as tall as the rating plate beside it. The icon size and the
+ * corner come from the caller, so the TV card and the phone card keep their own scale (docs/design-system.md).
+ */
+fun styleSeriesMark(view: ImageView, plateHeight: Int, iconPx: Int, cornerPx: Float) {
+    view.setImageDrawable(PathDrawable(MenuIcons.TV).apply {
+        setColorFilter(Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN)
+    })
+    // the plate is as tall as the rating plate, so the two marks stand evenly
+    val pad = ((plateHeight - iconPx) / 2).coerceAtLeast(0)
+    view.setPadding(pad, pad, pad, pad)
+    view.background = GradientDrawable().apply {
+        cornerRadius = cornerPx
+        setColor(OVERLAY_DENSE)
+    }
+    view.visibility = View.GONE
+}
+
 /** Stand-in for a card of a row that is still loading: it keeps the row's height, so nothing jumps when the real cards come. */
 object SkeletonCard
 
@@ -300,18 +318,8 @@ class TitleCard(context: Context, private val scale: Float) : LinearLayout(conte
      * [RatingBadge]: the rating keeps its text and colour (docs/design-system.md).
      */
     private val series = ImageView(context).apply {
-        setImageDrawable(PathDrawable(MenuIcons.TV).apply {
-            setColorFilter(Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN)
-        })
         // the icon is 22 units; the plate itself is as tall as the rating plate, so the two marks stand evenly
-        val icon = px(22f)
-        val pad = ((ratingPlateHeight - icon) / 2).coerceAtLeast(0)
-        setPadding(pad, pad, pad, pad)
-        background = GradientDrawable().apply {
-            cornerRadius = px(SMALL_RADIUS).toFloat()
-            setColor(OVERLAY_DENSE)
-        }
-        visibility = View.GONE
+        styleSeriesMark(this, ratingPlateHeight, px(22f), px(SMALL_RADIUS).toFloat())
     }
 
     /** The series mark and the rating stand side by side with the gap of the design; the pair keeps the rating's place in the corner. */

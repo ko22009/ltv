@@ -10,6 +10,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** A dropped connection while the person confirms the code is retried a few times before the sign-in is called failed. */
+private const val MAX_NETWORK_RETRIES = 6
+
+/** Pause before the next poll after a network drop, or null when the tries are used up (never a tight loop). */
+internal fun pollRetryDelay(interval: Int, failures: Int): Int? =
+    if (failures > MAX_NETWORK_RETRIES) null else (interval + 5).coerceAtMost(30)
+
 /**
  * Bookmarks, watch history, watched marks, search history and some settings shared between the person's devices through
  * a folder of their own Google Drive. Nothing passes through the app: the account, the permission and the file belong to
@@ -165,6 +172,7 @@ object Sync {
         var interval = body.optInt("interval", 5).coerceAtLeast(1)
         val until = System.currentTimeMillis() + body.optLong("expires_in", 1800L) * 1000L
         main { onCode(body.getString("user_code")) }
+        var networkFailures = 0
         while (System.currentTimeMillis() < until) {
             if (canceled) return
             Thread.sleep(interval * 1000L)
@@ -174,7 +182,17 @@ object Sync {
                 "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
             )
             if (clientSecret().isNotEmpty()) fields["client_secret"] = clientSecret()
-            val answer = send(TOKEN_URL, "POST", form(fields), FORM, null)
+            val answer = try {
+                send(TOKEN_URL, "POST", form(fields), FORM, null)
+            } catch (t: Throwable) {
+                // a dropped connection while the person is still confirming the code on the phone is not a failed
+                // sign-in: retry quietly, widening the pause a little, until the code expires or the tries are used up
+                if (canceled) return
+                if (!Errors.isNetwork(t)) throw t
+                interval = pollRetryDelay(interval, ++networkFailures) ?: throw t
+                continue
+            }
+            networkFailures = 0
             val tokens = JSONObject(answer.text.ifEmpty { "{}" })
             when (val error = tokens.optString("error")) {
                 "" -> {
