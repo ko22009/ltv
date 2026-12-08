@@ -139,7 +139,7 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     /** How far the header goes away ([scrollHeaderAway]): the grid finishes hiding it on a move to a lower row. */
     internal var scrollHeaderHidden = 0
     private var chosen = 0
-    /** The card the smooth move is going to: the arrows count from it until the move ends and the card takes the focus. */
+    /** The card the smooth move is going to: a press while it is set waits for that move, or the rows pile up. */
     private var pendingFocus = RecyclerView.NO_POSITION
 
     var selectedPosition: Int
@@ -155,8 +155,8 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     private var correcting = false
 
     /**
-     * The last arrow move went to a row that already stood on the screen: the grid moves by that row only (the previous
-     * row goes to the top and the focused one under it), instead of pulling the focused row to the top of the page.
+     * The last move was an arrow step between rows: the grid lifts the row only as much as the focused card needs,
+     * instead of pulling a row that came from below the screen to the top of the page (a whole screen slide reads as a jump).
      */
     private var gentleFit = false
 
@@ -474,6 +474,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             // the grid walks down by itself, and from the last row the focus stays. The check is on the grid's own
             // focus, not on the focused card: a row change recycles the card that had the focus, and for a moment no
             // child holds it; the platform then moved the cursor sideways along the same row instead of down
+            // a move still on its way answers the previous press: counting from its target would add a row per repeat
+            // and the grid would fly over several rows at once, so that move lands before the next step is taken
+            if (pendingFocus != RecyclerView.NO_POSITION) return true
             val count = adapter?.itemCount ?: 0
             val from = selectedPosition
             val row = from / columns
@@ -491,7 +494,8 @@ open class CardGridView(context: Context, private val columns: Int, private val 
             }
             val from = selectedPosition
             if (from >= columns) {
-                moveTo(from - columns, smooth = true)
+                // the same gentle lift as down: a step up must not pull the page to its top
+                moveTo(from - columns, smooth = true, liftOnly = true)
                 return true
             }
         }
@@ -529,9 +533,9 @@ open class CardGridView(context: Context, private val columns: Int, private val 
      */
     private fun moveTo(position: Int, smooth: Boolean = false, liftOnly: Boolean = false) {
         val ready = findViewHolderForAdapterPosition(position)
-        // a step to the next row that is already made moves the list by that row; the fit itself checks that the row
-        // above stays on the screen and falls back to the top of the page when it does not
-        gentleFit = liftOnly && ready != null && ready.itemView.isAttachedToWindow
+        // an arrow step always uses the gentle fit: a row not attached yet is brought in at the bottom edge, and
+        // pulling it to the top of the page slides a whole screen of rows on one press
+        gentleFit = liftOnly
         if (ready != null && ready.itemView.isAttachedToWindow) {
             // a quick second press found the next row already on its way: its card takes the focus, the old target is dropped
             if (pendingFocus != RecyclerView.NO_POSITION) {
