@@ -1208,8 +1208,27 @@ public final class DpiBypass {
     public static volatile String apiProbePath = "";
     // a poster of a well-known title: stable and large enough (about 90 KB) to see a cut after the first kilobytes
     private static final String POSTER_PROBE_PATH = "/t/p/w500/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg";
-    // the Russian catalog answer is about 23 KB, a cut after the first 16-20 KB must be seen, so the bar is just below it
+    // only used when the answer has neither a length nor chunk framing: a cut after the first kilobytes must still be seen
     private static final int PROBE_MIN_BYTES = 20000;
+
+    /**
+     * Whether the probe read the whole answer. A declared length settles it; a chunked answer (TMDB sends one, about 18 KB,
+     * with no length) is complete only when the terminating zero chunk is there, otherwise a fixed minimum would take a
+     * full but smaller catalog answer for a cut and mark a working host dead. The minimum stays the last fallback.
+     * Package-private for the unit test.
+     */
+    static boolean probeAnswerComplete(byte[] got, int headEnd, long declared, boolean chunked) {
+        long body = headEnd > 0 ? got.length - headEnd : 0;
+        if (declared >= 0) {
+            return declared > 0 && body >= declared;
+        }
+        if (chunked) {
+            int n = got.length;
+            return n >= 5 && got[n - 5] == '0' && got[n - 4] == '\r' && got[n - 3] == '\n'
+                    && got[n - 2] == '\r' && got[n - 1] == '\n';
+        }
+        return got.length >= PROBE_MIN_BYTES;
+    }
 
     private static String probePath(String host) {
         if (host.equals("image.tmdb.org")) {
@@ -1284,15 +1303,17 @@ public final class DpiBypass {
                 }
             }
             long declared = -1;
+            boolean chunked = false;
             if (headEnd > 0) {
-                java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?im)^content-length:\\s*(\\d+)")
-                        .matcher(new String(got, 0, headEnd, "ISO-8859-1"));
+                String head = new String(got, 0, headEnd, "ISO-8859-1");
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?im)^content-length:\\s*(\\d+)").matcher(head);
                 if (m.find()) {
                     declared = Long.parseLong(m.group(1));
                 }
+                chunked = java.util.regex.Pattern.compile("(?im)^transfer-encoding:\\s*chunked").matcher(head).find();
             }
             long body = headEnd > 0 ? total - headEnd : 0;
-            boolean complete = declared >= 0 ? body >= declared && declared > 0 : total >= PROBE_MIN_BYTES;
+            boolean complete = probeAnswerComplete(got, headEnd, declared, chunked);
             if (!complete) {
                 log(host + " probe incomplete: body " + body + " of " + declared + " (total " + total + ") via " + connectProxy);
             }
