@@ -132,9 +132,23 @@ class SearchFragment : Fragment() {
         binding.chipGroup.removeAllViews()
         // "Очистить всё" comes first as the basket icon: at the end of the row the text chip sat outside the visible chips
         if (phrases.size > 1) {
-            val clear = layoutInflater.inflate(R.layout.chip_mobile_clear_history, binding.chipGroup, false) as Chip
-            // the shared icon-only layout is compact for the section header; here the basket must match the 48dp text chips
-            clear.setEnsureMinTouchTargetSize(true)
+            // built from the phrase chip layout so its height and paddings match the neighbouring chips by construction
+            val clear = layoutInflater.inflate(R.layout.chip_mobile_filter, binding.chipGroup, false) as Chip
+            clear.text = ""
+            clear.isCheckable = false
+            clear.isCloseIconVisible = false
+            clear.chipIcon = androidx.core.content.ContextCompat.getDrawable(requireContext(), R.drawable.ic_delete)
+            clear.isChipIconVisible = true
+            clear.chipIconTint = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            // the icon-only chip keeps the phrase chip height but hugs its icon like the shared basket layout
+            val dp = resources.displayMetrics.density
+            clear.chipIconSize = 24 * dp
+            clear.chipStartPadding = 4 * dp
+            clear.chipEndPadding = 4 * dp
+            clear.iconStartPadding = 4 * dp
+            clear.iconEndPadding = 4 * dp
+            clear.textStartPadding = 0f
+            clear.textEndPadding = 0f
             clear.contentDescription = "Очистить историю поиска"
             clear.setOnClickListener {
                 Settings.setString(requireContext(), Settings.SEARCH_HISTORY, "[]")
