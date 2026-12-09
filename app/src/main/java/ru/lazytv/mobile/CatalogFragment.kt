@@ -1,6 +1,7 @@
 package ru.lazytv.mobile
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -19,7 +20,9 @@ import ru.lazytv.DetailsActivity
 import ru.lazytv.Errors
 import ru.lazytv.FiltersActivity
 import ru.lazytv.MoreTile
+import ru.lazytv.Settings
 import ru.lazytv.Tmdb
+import ru.lazytv.Watched
 import ru.lazytv.databinding.FragmentMobileCatalogBinding
 import ru.lazytv.showChoice
 import ru.lazytv.toExtras
@@ -72,7 +75,32 @@ class CatalogFragment : Fragment() {
             startOver()
         }
         ru.lazytv.OfflineCover.listenClose(onPlateClosed)
+        watchWatched()
         startOver()
+    }
+
+    /** The prefs listener is kept here so the pair with [Settings.unwatch] is exact (the prefs hold only a weak ref). */
+    private var watchedListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    /** The marks the cards were last drawn with; a write that leaves it the same is not redrawn. */
+    private var watchedRevision = ""
+
+    /**
+     * A mark can arrive from the sync thread while the screen is open: dim the cards at once instead of waiting for
+     * a return. Only a real change of the marks redraws, and only on the main thread.
+     */
+    private fun watchWatched() {
+        watchedRevision = Watched.revision(requireContext())
+        watchedListener = Settings.watch(requireContext()) { key ->
+            if (key != Watched.KEY) return@watch
+            // a late callback can arrive after the view is gone; the marks need no redraw then
+            val ctx = context ?: return@watch
+            val now = Watched.revision(ctx)
+            // a set and the sync that follows it write the same marks twice: one redraw is enough
+            if (now == watchedRevision) return@watch
+            watchedRevision = now
+            view?.post { if (_binding != null) adapter.refreshWatched() }
+        }
     }
 
     /** The failure of the first page, kept while the plate covers the screen; the plate's own words are shown instead. */
@@ -190,6 +218,8 @@ class CatalogFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        watchedListener?.let { listener -> context?.let { Settings.unwatch(it, listener) } }
+        watchedListener = null
         ru.lazytv.OfflineCover.unlistenClose(onPlateClosed)
         super.onDestroyView()
         loadJob?.cancel()

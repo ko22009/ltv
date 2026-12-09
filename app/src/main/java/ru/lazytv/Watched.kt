@@ -8,7 +8,8 @@ import android.content.Context
  * "watched" list of the bookmarks are kept next to it ([CARDS]); marks without a card get one from TMDB in [complete].
  */
 object Watched {
-    private const val KEY = "watched_titles"
+    /** Settings key of the marks; a screen that redraws its marks watches it. */
+    const val KEY = "watched_titles"
     private const val CARDS = "watched_cards"
 
     private fun token(title: Title) = ",${title.tv}:${title.id},"

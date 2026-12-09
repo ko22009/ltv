@@ -1,6 +1,7 @@
 package ru.lazytv
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,6 +50,22 @@ object Settings {
     fun baseKey(id: String) = "base_$id"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, 0)
+
+    /**
+     * Calls [onChange] with the changed key, including writes made from the sync thread. The caller keeps the returned
+     * listener alive and passes it back to [unwatch] with the view that registered it.
+     */
+    fun watch(context: Context, onChange: (String) -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key != null) onChange(key)
+        }
+        prefs(context).registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
+    fun unwatch(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs(context).unregisterOnSharedPreferenceChangeListener(listener)
+    }
 
     fun bool(context: Context, key: String, default: Boolean = true): Boolean =
         prefs(context).getBoolean(key, default)
