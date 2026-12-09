@@ -5,7 +5,6 @@
 «Смотреть далее» выводятся на главный экран телевизора.
 
 - Скачать: [релизы на GitHub](https://github.com/ko22009/ltv/releases/latest) (файл APK), сайт [tv.sdkcache.ru](https://tv.sdkcache.ru)
-- Поддержать проект: [tv.sdkcache.ru/donate](https://tv.sdkcache.ru/donate) или [Boosty](https://boosty.to/ko22009)
 - Политика конфиденциальности: [tv.sdkcache.ru/policy](https://tv.sdkcache.ru/policy)
 
 Приложение распространяется готовым APK через релизы на GitHub, в Google Play не публикуется.
@@ -49,12 +48,6 @@ $apk = 'dist\LazyTV-<версия>.apk'
 ```
 
 Ключ `restore` возвращает на экран, который был открыт до обновления.
-
-## Поддержка проекта
-
-Страница для донатов: [tv.sdkcache.ru/donate](https://tv.sdkcache.ru/donate) (разовый донат через ЮMoney) и
-[Boosty](https://boosty.to/ko22009). В настройках приложения пункт «Поддержать проект» открывает страницу на
-телефоне, а на ТВ показывает QR-код и ссылку. Адрес задан в `SUPPORT_URL` в `MainFragment.kt`.
 
 ## Устройство проекта
 

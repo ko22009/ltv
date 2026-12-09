@@ -13,8 +13,6 @@ import ru.lazytv.R
 import ru.lazytv.SETTINGS_SECTIONS
 import ru.lazytv.SettingsActivity
 import ru.lazytv.PathDrawable
-import ru.lazytv.Links
-import ru.lazytv.SUPPORT_URL
 import ru.lazytv.databinding.FragmentMobileGridBinding
 
 /** The sections of the settings as a list; a section opens on its own screen (the same one the TV uses). */
@@ -52,10 +50,6 @@ class SettingsFragment : Fragment() {
                 }
                 holder.itemView.findViewById<TextView>(R.id.torrentInfo).text = section.description
                 holder.itemView.setOnClickListener {
-                    if (section.title == "Поддержать проект") {
-                        Links.openSupport(requireActivity(), SUPPORT_URL)
-                        return@setOnClickListener
-                    }
                     startActivity(Intent(requireContext(), SettingsActivity::class.java).putExtra("section", section.title))
                 }
             }
