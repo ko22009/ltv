@@ -57,7 +57,8 @@ class SearchFragment : Fragment() {
             }
         }
         binding.searchInput.visibility = View.VISIBLE
-        binding.clearRecentButton.setOnClickListener { askClearRecent() }
+        binding.clearRecentButton.root.setOnClickListener { askClearRecent() }
+        binding.clearRecentButton.root.contentDescription = "Очистить недавно открытое"
         setupMicrophone()
         binding.chipGroup.isSingleSelection = false
         binding.chipGroup.isSelectionRequired = false
@@ -129,6 +130,16 @@ class SearchFragment : Fragment() {
         binding.loading.visibility = View.GONE
         val phrases = saved()
         binding.chipGroup.removeAllViews()
+        // "Очистить всё" comes first as the basket icon: at the end of the row the text chip sat outside the visible chips
+        if (phrases.size > 1) {
+            val clear = layoutInflater.inflate(R.layout.chip_mobile_clear_history, binding.chipGroup, false) as Chip
+            clear.contentDescription = "Очистить историю поиска"
+            clear.setOnClickListener {
+                Settings.setString(requireContext(), Settings.SEARCH_HISTORY, "[]")
+                showIdle()
+            }
+            binding.chipGroup.addView(clear)
+        }
         phrases.forEach { phrase ->
             val chip = layoutInflater.inflate(R.layout.chip_mobile_filter, binding.chipGroup, false) as Chip
             chip.text = phrase
@@ -144,23 +155,12 @@ class SearchFragment : Fragment() {
             }
             binding.chipGroup.addView(chip)
         }
-        if (phrases.size > 1) {
-            val clear = layoutInflater.inflate(R.layout.chip_mobile_filter, binding.chipGroup, false) as Chip
-            clear.text = "Очистить всё"
-            clear.isCheckable = false
-            clear.setTextColor(TEXT_MUTED)
-            clear.setOnClickListener {
-                Settings.setString(requireContext(), Settings.SEARCH_HISTORY, "[]")
-                showIdle()
-            }
-            binding.chipGroup.addView(clear)
-        }
         binding.chipScroll.visibility = if (phrases.isEmpty()) View.GONE else View.VISIBLE
         val recent = History.all(requireContext())
         adapter.setItems(recent)
         binding.sectionTitle.text = blockHeading("Недавно открытое", "Удержание убирает")
         binding.sectionTitle.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
-        binding.clearRecentButton.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
+        binding.clearRecentButton.root.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
         binding.sectionHeader.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
         binding.emptyText.text = "Введите название фильма или сериала"
         binding.emptyText.visibility = if (recent.isEmpty()) View.VISIBLE else View.GONE

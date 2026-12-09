@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -64,8 +65,8 @@ class PersonActivity : Activity() {
         if (!isMobileUi()) header.setPadding(0, px(24), 0, 0)
         header.addView(back, LinearLayout.LayoutParams(px(56), px(56)).apply { rightMargin = px(16) })
         header.addView(title)
-        // the top of the page: the header, the band with the photo and biography, the "Фильмография" heading. On TV it
-        // scrolls away with the grid; on the phone it is the whole page and the list takes the rest of it.
+        // the top of the page: the header, the band with the photo and biography, the "Фильмография" heading. On both TV
+        // and the phone it scrolls away with the list: the page is one vertical scroll.
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -77,7 +78,12 @@ class PersonActivity : Activity() {
             clipToPadding = true
         }
         if (body == null) {
-            page.addView(top, FrameLayout.LayoutParams(-1, -1))
+            // the phone: the whole top goes up with the filmography, one vertical scroll
+            val scroll = androidx.core.widget.NestedScrollView(this).apply {
+                clipToPadding = false
+            }
+            scroll.addView(top, ViewGroup.LayoutParams(-1, -2))
+            page.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         } else {
             val side = (GRID_EDGE_SIDE * scale).toInt()
             page.addView(body, FrameLayout.LayoutParams(-1, -1).apply { setMargins(-side, 0, -side, 0) })
@@ -119,12 +125,13 @@ class PersonActivity : Activity() {
                         val list = androidx.recyclerview.widget.RecyclerView(this).apply {
                             layoutManager = androidx.recyclerview.widget.GridLayoutManager(this@PersonActivity, columns)
                             clipToPadding = false
+                            isNestedScrollingEnabled = false
                             setPadding(0, px(8), 0, px(16))
                             adapter = ru.lazytv.mobile.MobileTitleAdapter { title ->
                                 startActivity(Intent(this@PersonActivity, DetailsActivity::class.java).putExtras(title.toExtras()))
                             }.also { it.setItems(person.credits.map { c -> c.title }) }
                         }
-                        top.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+                        top.addView(list, LinearLayout.LayoutParams(-1, -2))
                         return@onSuccess
                     }
                     // no reserved strip under the last row: the cards reach the page's bottom edge (the glow is cut by
