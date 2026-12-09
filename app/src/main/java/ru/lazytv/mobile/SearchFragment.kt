@@ -133,6 +133,8 @@ class SearchFragment : Fragment() {
         // "Очистить всё" comes first as the basket icon: at the end of the row the text chip sat outside the visible chips
         if (phrases.size > 1) {
             val clear = layoutInflater.inflate(R.layout.chip_mobile_clear_history, binding.chipGroup, false) as Chip
+            // the shared icon-only layout is compact for the section header; here the basket must match the 48dp text chips
+            clear.setEnsureMinTouchTargetSize(true)
             clear.contentDescription = "Очистить историю поиска"
             clear.setOnClickListener {
                 Settings.setString(requireContext(), Settings.SEARCH_HISTORY, "[]")
@@ -172,7 +174,7 @@ class SearchFragment : Fragment() {
         (requireContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
         remember(phrase)
-        binding.chipScroll.visibility = View.GONE
+        // keep the earlier searches visible while the results are shown
         binding.sectionHeader.visibility = View.GONE
         binding.emptyText.visibility = View.GONE
         binding.loading.visibility = View.VISIBLE
