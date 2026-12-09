@@ -9,6 +9,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 
 /** Starts the automatic block bypass: direct, then the built-in ByeDPI, then the LazyMedia proxy. */
 class LazyApp : Application() {
@@ -25,6 +28,8 @@ class LazyApp : Application() {
         app = this
         // the screen behind the cursor is remembered to come back to it after an update (docs/workflow.md)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            /** Rubber-band stretch of a scroll is off on every screen; see [disableOverscroll]. */
+            private val overscroll = java.util.WeakHashMap<Activity, ViewTreeObserver.OnGlobalLayoutListener>()
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 // phone screens are drawn for portrait; only the player and the gallery of covers turn sideways
                 if (activity !is PlayerActivity && activity !is GalleryActivity && activity.isMobileUi()) {
@@ -34,6 +39,12 @@ class LazyApp : Application() {
                 if (slides(activity) && savedInstanceState == null && !activity.isTaskRoot) {
                     activity.overridePendingTransition(R.anim.page_in_right, R.anim.page_out_left)
                 }
+                // one hook for the whole activity: the layout listener also reaches pages and fragments added after onCreate
+                val decor = activity.window.decorView
+                val listener = ViewTreeObserver.OnGlobalLayoutListener { disableOverscroll(decor) }
+                decor.viewTreeObserver.addOnGlobalLayoutListener(listener)
+                overscroll[activity] = listener
+                disableOverscroll(decor)
             }
             private fun slides(activity: Activity) = activity !is PlayerActivity && activity.isMobileUi()
             private val poll = android.os.Handler(android.os.Looper.getMainLooper())
@@ -66,7 +77,10 @@ class LazyApp : Application() {
                 }
             }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-            override fun onActivityDestroyed(activity: Activity) {}
+            override fun onActivityDestroyed(activity: Activity) {
+                val listener = overscroll.remove(activity) ?: return
+                runCatching { activity.window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+            }
         })
         Connectivity.init(this)
         // the set-top box may sleep for hours: on waking the network and the decided ways to the sites are read again,
@@ -112,4 +126,14 @@ class LazyApp : Application() {
         // bookmarks and history from the other device: quietly, only when the link is set and the last pass is old
         Sync.startCheck(this)
     }
+}
+
+/**
+ * No rubber-band stretch when a scroll reaches its edge. The theme cannot switch it off for a library view
+ * (overScrollMode is read from the view's own styleable), so every view under the decor view is set here once per layout.
+ * Swipe refresh keeps working: its pull is driven by touch interception, not by the overscroll effect.
+ */
+private fun disableOverscroll(view: View) {
+    if (view.overScrollMode != View.OVER_SCROLL_NEVER) view.overScrollMode = View.OVER_SCROLL_NEVER
+    if (view is ViewGroup) for (i in 0 until view.childCount) disableOverscroll(view.getChildAt(i))
 }
