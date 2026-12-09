@@ -149,6 +149,11 @@ class SearchFragment : Fragment() {
             clear.iconEndPadding = 4 * dp
             clear.textStartPadding = 0f
             clear.textEndPadding = 0f
+            // the basket hugs both sides: less air at the screen edge and before the first phrase
+            val margins = clear.layoutParams as ViewGroup.MarginLayoutParams
+            margins.leftMargin = -(4 * dp).toInt()
+            margins.rightMargin = -(4 * dp).toInt()
+            clear.layoutParams = margins
             clear.contentDescription = "Очистить историю поиска"
             clear.setOnClickListener {
                 Settings.setString(requireContext(), Settings.SEARCH_HISTORY, "[]")
