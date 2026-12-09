@@ -34,6 +34,11 @@ class SearchFragment : Fragment() {
     private val binding get() = _binding!!
     private lateinit var adapter: MobileTitleAdapter
     private var job: Job? = null
+    // the whole history and how much of it is already handed to the adapter
+    private var recent = emptyList<Title>()
+    private var recentShown = 0
+    // the history and search phrases the idle state was drawn from: a return with the same data needs no redraw
+    private var idleStamp: String? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentMobileGridBinding.inflate(inflater, container, false)
@@ -48,6 +53,14 @@ class SearchFragment : Fragment() {
         }
         binding.recycler.layoutManager = androidx.recyclerview.widget.GridLayoutManager(requireContext(), mobileColumns(resources))
         binding.recycler.adapter = adapter
+        // the whole history is not bound in the first layout: the next part comes as the page is scrolled down
+        binding.pageScroll.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (binding.searchInput.text.isNullOrBlank() && recentShown < recent.size) {
+                val content = binding.pageScroll.getChildAt(0) ?: return@setOnScrollChangeListener
+                val threshold = (RECENT_SCROLL_DP * resources.displayMetrics.density).toInt()
+                if (binding.pageScroll.scrollY + binding.pageScroll.height >= content.height - threshold) showMoreRecent()
+            }
+        }
         // long press on a recently opened title takes it out of the history (only while nothing is typed)
         adapter.onItemLongClick = { title ->
             if (binding.searchInput.text.isNullOrBlank()) {
@@ -177,14 +190,24 @@ class SearchFragment : Fragment() {
             binding.chipGroup.addView(chip)
         }
         binding.chipScroll.visibility = if (phrases.isEmpty()) View.GONE else View.VISIBLE
-        val recent = History.all(requireContext())
-        adapter.setItems(recent)
+        recent = History.all(requireContext())
+        idleStamp = History.revision(requireContext()) + '|' +
+            Settings.string(requireContext(), Settings.SEARCH_HISTORY, "[]")
+        recentShown = minOf(RECENT_PAGE, recent.size)
+        adapter.setItems(recent.take(recentShown))
         binding.sectionTitle.text = blockHeading("Недавно открытое", "Удержание убирает")
         binding.sectionTitle.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
         binding.clearRecentButton.root.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
         binding.sectionHeader.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
         binding.emptyText.text = "Введите название фильма или сериала"
         binding.emptyText.visibility = if (recent.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    /** Adds the next page of the history: the cards are bound as the page is scrolled, not on the first layout. */
+    private fun showMoreRecent() {
+        val next = minOf(recentShown + RECENT_PAGE, recent.size)
+        adapter.addItems(recent.subList(recentShown, next))
+        recentShown = next
     }
 
     private fun search(raw: String) {
@@ -227,9 +250,16 @@ class SearchFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        // the history changes while the cards are opened: redraw the idle state only when nothing is typed
-        if (_binding != null && binding.searchInput.text.isNullOrBlank()) showIdle()
-        else if (_binding != null) adapter.refreshWatched()
+        if (_binding == null) return
+        if (!binding.searchInput.text.isNullOrBlank()) {
+            // only the watched dimming can change while a title card was open over the results
+            adapter.refreshWatched()
+            return
+        }
+        // the history changes while a card is opened: redraw the idle state only when it really did
+        val stamp = History.revision(requireContext()) + '|' +
+            Settings.string(requireContext(), Settings.SEARCH_HISTORY, "[]")
+        if (stamp != idleStamp) showIdle() else adapter.refreshWatched()
     }
 
     override fun onDestroyView() {
@@ -237,6 +267,12 @@ class SearchFragment : Fragment() {
         _binding = null
     }
 }
+
+/** How many "recently opened" cards go into the first layout; the next pages are added on scroll. */
+private const val RECENT_PAGE = 20
+
+/** How close to the end of the page (dp) the next page of the history is added. */
+private const val RECENT_SCROLL_DP = 400
 
 /** Columns of the card grid: three on a phone, more on a wide screen. */
 /** The heading of a phone block with a small grey line under it ("Продолжить просмотр" / "Удержание убирает"): the same on every page. */

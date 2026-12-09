@@ -106,6 +106,9 @@ object History {
 
     fun all(context: Context): List<Title> = Storage.titles(Settings.string(context, KEY, "[]"))
 
+    /** The saved history as it is stored: a cheap stamp to tell whether it changed, without parsing the titles. */
+    fun revision(context: Context): String = Settings.string(context, KEY, "[]")
+
     fun add(context: Context, title: Title) {
         save(context, (listOf(title) + all(context).filter { !(it.id == title.id && it.tv == title.tv) }).take(LIMIT))
     }
