@@ -15,7 +15,25 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-ADB = r"C:\Android\sdk\platform-tools\adb.exe"
+
+
+def _find_adb():
+    # Prefer adb from PATH, fall back to the SDK location; never hardcode a machine path.
+    import os
+    import shutil
+    found = shutil.which("adb")
+    if found:
+        return found
+    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    if home:
+        exe = "adb.exe" if os.name == "nt" else "adb"
+        path = Path(home) / "platform-tools" / exe
+        if path.exists():
+            return str(path)
+    return "adb"
+
+
+ADB = _find_adb()
 PKG = "ru.lazytv"
 
 
