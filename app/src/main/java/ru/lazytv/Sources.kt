@@ -249,8 +249,15 @@ object Sources {
         // articles and linking words are not part of a name: "the" alone must not tie "The Dark Knight" to "Thor: The Dark World"
         val stop = setOf("the", "and", "for", "with", "from", "part", "movie", "film", "что", "как", "это", "фильм", "часть")
         // "ё" and "е" are one letter for the sites: TMDB writes "Тёмный", HDRezka "Темный"
-        fun words(s: String) = s.lowercase().replace('ё', 'е').split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 && it !in stop }.toSet()
-        val titles = wanted.map { words(it) }.filter { it.isNotEmpty() }
+        fun words(s: String) = s.lowercase().replace('ё', 'е').split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+        // a name is checked by its longer words; a name of short words only ("Us", "Мы") keeps them, otherwise the
+        // whole list would be dropped for such a title; the stop words never become a match even then
+        fun nameWords(s: String): Set<String> {
+            val all = words(s)
+            val meaningful = all.filter { it.length >= 3 && it !in stop }.toSet()
+            return meaningful.ifEmpty { all - stop }
+        }
+        val titles = wanted.map { nameWords(it) }.filter { it.isNotEmpty() }
         // a Russian query must not match only the English original of an unrelated Russian title:
         // "Интерстеллар" must not offer "Я злой лорд…" just because its English name carries "Interstellar"
         val cyrillicQuery = wanted.any { s -> s.any { it.code in 0x0400..0x04FF } }
