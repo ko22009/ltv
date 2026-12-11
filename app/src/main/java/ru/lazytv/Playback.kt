@@ -119,7 +119,9 @@ object PlaybackFallback {
     private var originalTitle = ""
     private var year = ""
     private var poster: String? = null
-    private var busy = false
+    // set on the main thread, cleared on the worker that asks for the next source, read on the main one: volatile
+    // makes each write visible to the others without changing the fallback logic
+    @Volatile private var busy = false
 
     /** A series continued from the card: if its stream does not start, the list of episodes opens instead of the error window. */
     private var seriesList: Intent? = null
