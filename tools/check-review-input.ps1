@@ -184,7 +184,9 @@ if ($dirty.Count -eq 0) {
     $committedDocs = @($rangeFiles | Where-Object { ($_ -like 'docs/*') -or ($_ -like '*.md') }).Count -gt 0
     $dirtyCode = @($dirty | Where-Object { $_ -like 'app/*' }).Count -gt 0
     $dirtyDocs = @($dirty | Where-Object { ($_ -like 'docs/*') -or ($_ -like '*.md') }).Count -gt 0
-    if (($committedCode -and $dirtyDocs) -or ($committedDocs -and $dirtyCode)) {
+    # A real split is one half dirty while the other half is absent from the change.
+    # When both halves are dirty they land in one commit, so the review sees them together.
+    if (($committedCode -and $dirtyDocs -and -not $dirtyCode) -or ($committedDocs -and $dirtyCode -and -not $dirtyDocs)) {
         Add-Finding "docs and code are committed separately: the review sees only one half of the change"
     }
 }

@@ -153,6 +153,17 @@ open class CardGridView(context: Context, private val columns: Int, private val 
 
     /** A row correction of the grid ([fitIntoView]) is on its way: a repeated one would restart the same slide halfway. */
     private var correcting = false
+    /** The room added under the last row to let the end of the list reach a row line (see [snapRowTop]). */
+    private var bottomExtra = 0
+    /** The grid's own bottom padding; the extra room is counted from it, so a rebuilt list starts from zero again. */
+    private var baseBottom = -1
+
+    /** A rebuilt list (a new query, a reload) drops the room added under its last row: it is counted from its own end. */
+    fun resetRowSnap() {
+        if (bottomExtra == 0) return
+        bottomExtra = 0
+        if (baseBottom >= 0) setPadding(paddingLeft, paddingTop, paddingRight, baseBottom)
+    }
 
     /**
      * The last move was an arrow step between rows: the grid lifts the row only as much as the focused card needs,
@@ -250,6 +261,50 @@ open class CardGridView(context: Context, private val columns: Int, private val 
     private fun snapRowTop() {
         if (!isShown || childCount == 0 || scrollState != SCROLL_STATE_IDLE) return
         val manager = layoutManager ?: return
+        // A page with a header that goes away: a stop below the top leaves no cut row at the top edge. The header
+        // hides completely and the rows stand on the page's top line, so two whole rows fit and no card of the row
+        // above shows over the first one (a strip or a corner of it). The row nearest to that line is taken.
+        if (scrollHeader != null && scrollHeaderHidden > 0) {
+            // the line the whole rows stand on once the header is gone: the grid's own top padding
+            val gridTop = paddingTop - scrollHeaderHidden
+            val first = manager.findViewByPosition(0)
+            // at the very top the header is shown and the first row stands under it: nothing to snap
+            if (first == null || manager.getDecoratedTop(first) < paddingTop - 1) {
+                // the nearest row line to the page's top line. At the end of the loaded cards the line is a few pixels
+                // out of reach: the list must not step back a whole row, or every swipe down would return to the row
+                // above instead of opening the next one
+                var bestShift = 0
+                var bestDiff = Int.MAX_VALUE
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i) ?: continue
+                    val position = getChildAdapterPosition(child)
+                    if (position < 0 || position % columns != 0) continue
+                    val shift = manager.getDecoratedTop(child) - gridTop
+                    val diff = kotlin.math.abs(shift)
+                    if (diff < bestDiff) {
+                        bestDiff = diff
+                        bestShift = shift
+                    }
+                }
+                if (bestDiff == Int.MAX_VALUE || bestShift == 0) return
+                if (bestShift > 0 && !canScrollVertically(1)) {
+                    // the last line is a few pixels out of reach: give the list that room (a part of the grid's bottom
+                    // padding) and reach it, instead of stepping back a whole row or leaving a strip of the row above.
+                    // The room is small and capped, so the bottom edge of the page does not open a visible gap.
+                    val cap = (32 * context.uiScale()).toInt()
+                    if (bottomExtra + bestShift <= cap) {
+                        if (baseBottom < 0) baseBottom = paddingBottom
+                        bottomExtra += bestShift
+                        setPadding(paddingLeft, paddingTop, paddingRight, baseBottom + bottomExtra)
+                        post { if (scrollState == SCROLL_STATE_IDLE) smoothScrollBy(0, bestShift) }
+                    }
+                    return
+                }
+                if (bestShift < 0 && !canScrollVertically(-1)) return
+                smoothScrollBy(0, bestShift)
+                return
+            }
+        }
         val firstWhole = firstWholeRowPosition()
         if (firstWhole == RecyclerView.NO_POSITION) return
         // the row above is not on the screen: there is no strip to take away

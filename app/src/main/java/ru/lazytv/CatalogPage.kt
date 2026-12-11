@@ -54,6 +54,7 @@ class CatalogPageFragment : Fragment() {
     private fun clearSkeletonCards() {
         if (!skeletonCards) return
         skeletonCards = false
+        if (::grid.isInitialized) grid.resetRowSnap()
         cards.clear()
     }
 
@@ -452,6 +453,7 @@ class CatalogPageFragment : Fragment() {
         lastError = null
         skeletonCards = false
         cards.clear()
+        grid.resetRowSnap()
         grid.resetChosen()
         nextPage = 1
         busy = false

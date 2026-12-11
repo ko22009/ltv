@@ -273,6 +273,7 @@ class SearchPageFragment : Fragment() {
     }
 
     private fun setCards(items: List<Any>) {
+        if (::grid.isInitialized) grid.resetRowSnap()
         cards.clear()
         cards.addAll(0, items)
     }
@@ -345,7 +346,10 @@ class SearchPageFragment : Fragment() {
         picked.retainAll(recent.map { key(it) }.toSet())
         // the same number of cards: they are replaced in place, so the scroll and the focus stay where they were (back from a card)
         if (cards.size() == recent.size && recent.isNotEmpty()) {
-            recent.forEachIndexed { i, t -> if (cards.get(i) != t) cards.replace(i, t) }
+            var changed = false
+            recent.forEachIndexed { i, t -> if (cards.get(i) != t) { cards.replace(i, t); changed = true } }
+            // another list of the same size: the room added under its last row belongs to the old one
+            if (changed && ::grid.isInitialized) grid.resetRowSnap()
             cards.notifyArrayItemRangeChanged(0, cards.size())
         } else setCards(recent)
         recentHeader.visibility = if (showingRecent) View.VISIBLE else View.GONE
