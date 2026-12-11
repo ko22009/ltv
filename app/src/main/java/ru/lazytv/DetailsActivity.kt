@@ -1052,7 +1052,7 @@ class DetailsActivity : Activity() {
                 setPadding(dp(12), dp(12), dp(12), dp(12))
                 isFocusable = true
                 isClickable = true
-                background = personCardBackground(scale, outline = false)  // the cast cards: the plate without the resting outline (a trial)
+                background = personCardBackground(scale)
                 setOnClickListener {
                     startActivity(Intent(this@DetailsActivity, PersonActivity::class.java)
                         .putExtra("id", person.id).putExtra("name", person.name))
@@ -1100,10 +1100,10 @@ class DetailsActivity : Activity() {
                     .transition(DrawableTransitionOptions.withCrossFade()).into(image)
             }
             card.addView(photo, LinearLayout.LayoutParams(photoSize, photoSize))
-            // one line each: with two-line names and roles the tallest card made all the others tall, with empty space under the text
-            // the texts take the caption colour of the cursor while the card is focused (they follow the state of the card)
-            card.addView(text(person.name, 16f, bold = true).apply {
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            // the name takes up to two lines with the second line reserved, so every card in the row keeps the same height
+            // (roles stay one line); the texts take the caption colour of the cursor while the card is focused (they follow the state of the card)
+            card.addView(text(person.name, 15f, bold = true).apply {
+                maxLines = 2; minLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                 isDuplicateParentStateEnabled = true
                 setTextColor(cursorColors(this@DetailsActivity, Color.WHITE))
             }, LinearLayout.LayoutParams(dp(112), -2).apply { topMargin = dp(8) })
