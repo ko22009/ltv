@@ -65,9 +65,9 @@ object SyncMerge {
 
     /**
      * Three-way merge against [base], the copy both devices last agreed on: a value changed on one device wins over the
-     * unchanged value of the other. When both changed the same record in different ways, the device doing the sync wins
-     * (`упрощено:` no per-record timestamps, which would mean stamping every bookmark, mark and search on every change).
+     * unchanged value of the other. When both changed the same record in different ways, the device doing the sync wins.
      */
+    // упрощено: no per-record timestamps, which would mean stamping every bookmark, mark and search on every change
     fun merge(base: Doc, local: Doc, remote: Doc, historyLimit: Int = 100, searchLimit: Int = 20) = Doc(
         favorites = mergeList(base.favorites, local.favorites, remote.favorites),
         watched = mergeList(base.watched, local.watched, remote.watched),

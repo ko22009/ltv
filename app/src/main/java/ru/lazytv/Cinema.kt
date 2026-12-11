@@ -47,10 +47,8 @@ object Cinema {
         refreshIfStale(app)
     }
 
-    /**
-     * Films that always get the mark "СКОРО" whether or not TMDB has a Russian cinema date for them yet (it is often
-     * missing months ahead). упрощено: kept by hand (TMDB ids); a film that is in the cinemas list gets "В КИНО" instead.
-     */
+    /** Films that always get the mark "СКОРО" whether or not TMDB has a Russian cinema date for them yet (it is often missing months ahead). */
+    // упрощено: kept by hand (TMDB ids); a film that is in the cinemas list gets "В КИНО" instead
     private val pinnedSoon = setOf(
         1003596L, // Мстители: Доктор Дум, 2026-12-16
     )

@@ -216,8 +216,8 @@ object ExtraTorrents {
     /**
      * TorrentKino: the title search gives the film page, the page carries every release with quality, dub, size and
      * seeders as JSON. The magnet link is a separate small request, made when the row is picked (see [magnetOf]).
-     * упрощено: берётся первый фильм с точно таким же названием (у ремейков с одним названием может выйти не тот год).
      */
+    // упрощено: takes the first film with exactly the same title (remakes sharing a title may pick the wrong year)
     private fun torrentKino(name: String): List<Torrent> {
         val found = JSONObject(Sources.get("${tk()}/api/search?q=${Sources.encode(name)}&limit=5&mode=suggestions")).getJSONArray("results")
         val slug = (0 until found.length()).map { found.getJSONObject(it) }
