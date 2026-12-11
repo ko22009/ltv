@@ -72,12 +72,23 @@ object TorrentPrefetch {
         }.start()
     }
 
-    /** Joins a search: [onRows] gets the rows found so far at once and the later ones as they come; [onDone] when all sources answered. */
-    fun join(job: Job, onRows: (List<Torrent>) -> Unit, onDone: () -> Unit) {
+    /**
+     * Joins a search: [onRows] gets the rows found so far at once and the later ones as they come; [onDone] when all sources answered.
+     * Returns the unjoin: the caller removes its callbacks when its screen goes away, otherwise a finished search would
+     * keep the dead screen until the TTL and deliver rows to it.
+     */
+    fun join(job: Job, onRows: (List<Torrent>) -> Unit, onDone: () -> Unit): () -> Unit {
         synchronized(job) {
             if (job.rows.isNotEmpty()) onRows(job.rows.toList())
             job.listeners.add(onRows)
             if (job.done) onDone() else job.finished.add(onDone)
+        }
+        // removing a callback that is already gone is a no-op, so a double call is safe
+        return {
+            synchronized(job) {
+                job.listeners.remove(onRows)
+                job.finished.remove(onDone)
+            }
         }
     }
 }

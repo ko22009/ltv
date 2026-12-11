@@ -86,6 +86,8 @@ open class TorrentsActivity : Activity() {
     private var hintShown = false
     /** Opened from the bookmarks with a magnet: no page of torrents is shown, only the preload; the screen closes after it. */
     private var direct = false
+    // detaches this screen from the running search when another one starts or the screen closes
+    private var leaveSearch: (() -> Unit)? = null
 
     private fun label(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
         text = value
@@ -282,7 +284,9 @@ open class TorrentsActivity : Activity() {
         }
         // the search may already be running or finished: the card starts it ahead of the screen (see TorrentPrefetch)
         val job = TorrentPrefetch.start(applicationContext, query, title, originalTitle)
-        TorrentPrefetch.join(job, { items -> addResults(items, token) }, { finishPart() })
+        // a new query detaches the previous search first, so its callbacks do not pile up on this screen
+        leaveSearch?.invoke()
+        leaveSearch = TorrentPrefetch.join(job, { items -> addResults(items, token) }, { finishPart() })
     }
 
     /** Appends one source's rows to the list and redraws the chips at once, without waiting for all sources. */
@@ -647,6 +651,9 @@ open class TorrentsActivity : Activity() {
 
     override fun onDestroy() {
         preloading = false
+        // drop the search callbacks: a finished search is kept for the TTL and would otherwise reach the dead screen
+        leaveSearch?.invoke()
+        leaveSearch = null
         ui.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
