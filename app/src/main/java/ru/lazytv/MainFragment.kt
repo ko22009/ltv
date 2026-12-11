@@ -203,7 +203,7 @@ class MainFragment : Fragment() {
         names.add(SETTINGS)
 
         names.forEachIndexed { index, name ->
-            val item = NavItemView(ctx, name, cell, iconSize)
+            val item = NavItemView(ctx, name, cell, scale, iconSize)
             navItems.add(item)
             val lp = LinearLayout.LayoutParams(cell, cell).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -332,6 +332,7 @@ class MainFragment : Fragment() {
         context: Context,
         val name: String,
         private val cell: Int,
+        private val scale: Float,
         iconSize: Int
     ) : FrameLayout(context) {
         private val iconView = ImageView(context).apply {
@@ -365,6 +366,11 @@ class MainFragment : Fragment() {
             }
         }
 
+        private fun plate(color: Int) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = TITLE_CARD_RADIUS * scale
+        }
+
         fun updateState() {
             // while the focus is in the rail, the item under it is the chosen one (the page follows a moment later):
             // two plates at once, the old page and the new focus, made the menu look like it lagged
@@ -373,7 +379,7 @@ class MainFragment : Fragment() {
             val focused = isFocused
             // the current page is told by the white icon alone (no outline): only the focus gets the plate
             background = when {
-                focused -> plate(FOCUS_FILL, cell)
+                focused -> plate(FOCUS_FILL)
                 else -> null
             }
             val iconColor = when {
@@ -456,11 +462,6 @@ class MainFragment : Fragment() {
             }
             return super.dispatchKeyEvent(event)
         }
-    }
-
-    private fun plate(color: Int, size: Int) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = size / 4f
     }
 
     private fun menuSignature(ctx: Context): String =
@@ -562,31 +563,6 @@ fun Title.toExtras() = Bundle().apply {
     putString("genre", genre)
     putString("backdrop", backdrop)
 }
-
-/** Rating over the poster: just large text with a shadow, no filled plate behind it. */
-class BadgeDrawable(private val text: String, color: Int) : android.graphics.drawable.Drawable() {
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        this.color = color
-        textSize = 40f
-        typeface = Typeface.DEFAULT_BOLD
-        textAlign = android.graphics.Paint.Align.CENTER
-        setShadowLayer(5f, 0f, 1f, OVERLAY_DENSE)
-    }
-
-    override fun draw(canvas: android.graphics.Canvas) {
-        val w = bounds.width().toFloat()
-        val h = bounds.height().toFloat()
-        canvas.drawText(text, w / 2, h / 2 - (paint.descent() + paint.ascent()) / 2, paint)
-    }
-
-    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-    override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
-    override fun getIntrinsicWidth() = 132
-    override fun getIntrinsicHeight() = 52
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
-}
-
 
 class SkeletonPresenter(private val cardScale: Float = CARD_SCALE) : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder =
@@ -694,7 +670,7 @@ class SettingsPageFragment : Fragment() {
         page.addView(TextView(requireContext()).apply {
             text = "Настройки"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 34f * scale)
             setPadding(0, px(24), 0, 0)
         })
         val tiles = ItemList(SettingsSectionPresenter()).apply { addAll(0, SETTINGS_SECTIONS) }
@@ -730,6 +706,7 @@ class SettingsPageFragment : Fragment() {
 class SettingsSectionPresenter : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
         val context = parent.context
+        val scale = context.uiScale()
         val tile = FrameLayout(context)
         tile.layoutParams = ViewGroup.LayoutParams(context.px(290), context.px(124))
         tile.background = textTilePlate(context.uiScale())
@@ -739,10 +716,16 @@ class SettingsSectionPresenter : Presenter() {
         texts.orientation = LinearLayout.VERTICAL
         texts.setPadding(context.px(16), context.px(16), context.px(16), context.px(16))
         val title = TextView(context).apply {
-            setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.DEFAULT_BOLD; maxLines = 2
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f * scale)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 2
         }
         val description = TextView(context).apply {
-            setTextColor(TEXT_MUTED); textSize = 13f; maxLines = 3; setPadding(0, context.px(8), 0, 0)
+            setTextColor(TEXT_MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * scale)
+            maxLines = 3
+            setPadding(0, context.px(8), 0, 0)
         }
         texts.addView(title)
         texts.addView(description)
@@ -776,6 +759,7 @@ class SettingsSectionPresenter : Presenter() {
 class FavoriteEpisodePresenter : Presenter() {
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
         val context = parent.context
+        val scale = context.uiScale()
         val tile = FrameLayout(context)
         tile.layoutParams = ViewGroup.LayoutParams(context.px(280), context.px(136))
         tile.background = textTilePlate(context.uiScale())
@@ -785,12 +769,21 @@ class FavoriteEpisodePresenter : Presenter() {
         texts.orientation = LinearLayout.VERTICAL
         texts.setPadding(context.px(16), context.px(16), context.px(16), context.px(16))
         val series = TextView(context).apply {
-            setTextColor(Color.WHITE); textSize = 16f; maxLines = 3; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f * scale)
+            maxLines = 3
+            typeface = Typeface.DEFAULT_BOLD
         }
         val episode = TextView(context).apply {
-            setTextColor(TEXT_SECONDARY); textSize = 13f; maxLines = 2; setPadding(0, context.px(8), 0, 0)
+            setTextColor(TEXT_SECONDARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * scale)
+            maxLines = 2
+            setPadding(0, context.px(8), 0, 0)
         }
-        val mark = TextView(context).apply { setTextColor(RATING_GOLD); textSize = 13f }
+        val mark = TextView(context).apply {
+            setTextColor(RATING_GOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f * scale)
+        }
         texts.addView(series)
         texts.addView(episode)
         texts.addView(mark)

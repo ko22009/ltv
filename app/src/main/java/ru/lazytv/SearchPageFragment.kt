@@ -277,14 +277,13 @@ class SearchPageFragment : Fragment() {
         cards.addAll(0, items)
     }
 
-    /** The history changes while a card is open (a title is watched): the grid is filled again on return. */
+    /** The history changes while a card is open (a title is watched): the grid keeps its scroll on return. */
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        // another page is opened: the viewing history keeps its scroll, the result of a phrase goes back to the top
-        if (::grid.isInitialized && !showingRecent) {
-            grid.stopScroll()
-            grid.scrollToPosition(0)
-        }
+        if (!hidden || !::grid.isInitialized) return
+        // the page is left exactly as it stands: a smooth move still on its way must not carry the list further
+        // while another page is open, otherwise the returned results would differ from the left ones
+        grid.stopScroll()
     }
 
     override fun onResume() {

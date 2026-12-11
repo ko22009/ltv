@@ -87,7 +87,53 @@ class FavoritesPageFragment : Fragment() {
     private fun refreshIfChanged() {
         if (!::scroll.isInitialized || scroll.width == 0) return
         // a changed mark "watched" moves the card between the lists, so it is part of the state
-        if (state() != signature) fill()
+        if (state() != signature) {
+            // a return to the page keeps the scroll and the card under the cursor; only a rebuilt list may move them
+            val hadFocus = scroll.findFocus() != null
+            val scrollY = scroll.scrollY
+            fill()
+            restorePlace(hadFocus, scrollY)
+        }
+    }
+
+    /** The card or the tile that was focused before a redraw, by the block it belongs to. */
+    private fun placeOf(view: View?): Pair<String, Int>? {
+        if (view == null) return null
+        val blocks = listOf(
+            "continue" to continueCards, "bookmarks" to bookmarkCards,
+            "episodes" to episodeCards, "watched" to watchedCards,
+        )
+        for ((name, views) in blocks) {
+            val index = views.indexOf(view)
+            if (index >= 0) return name to index
+        }
+        return if (view === watchedButton) "watchedChip" to 0 else null
+    }
+
+    private fun viewAt(place: Pair<String, Int>?): View? {
+        if (place == null) return null
+        val (name, index) = place
+        return when (name) {
+            "continue" -> continueCards.getOrNull(index)
+            "bookmarks" -> bookmarkCards.getOrNull(index)
+            "episodes" -> episodeCards.getOrNull(index)
+            "watched" -> watchedCards.getOrNull(index)
+            "watchedChip" -> watchedButton
+            else -> null
+        }
+    }
+
+    /** After a redraw the page scrolls back to where it was and, when it had the focus, puts the cursor on the same card. */
+    private fun restorePlace(restoreFocus: Boolean, scrollY: Int) {
+        val target = lastFocus
+        scroll.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                scroll.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                if (!isAdded) return
+                scroll.scrollTo(0, scrollY)
+                if (restoreFocus && !isHidden) target?.requestFocus()
+            }
+        })
     }
 
     /** Puts the focus on the first card (or the first tile when there are no titles); false when the page is empty. */
@@ -95,6 +141,9 @@ class FavoritesPageFragment : Fragment() {
 
     /** The card or tile that held the focus last: "right" from the menu returns to it, the scroll stays as it was (as in the catalog). */
     private var lastFocus: View? = null
+
+    /** The "Просмотренные" toggle, remembered across redraws like the cards. */
+    private var watchedButton: View? = null
 
     /**
      * The focus of a card or a tile on this page: the card wears the accent frame and the tile turns accent by itself, so
@@ -111,18 +160,18 @@ class FavoritesPageFragment : Fragment() {
 
     private fun fill() {
         val ctx = requireContext()
+        // the redraw may be caused by a return: the card under the cursor is found again in the new lists
+        val place = placeOf(lastFocus)
         signature = state()
         content.removeAllViews()
         lastHeader = null
+        watchedButton = null
         titleHolders.clear()
         continueCards.clear()
         bookmarkCards.clear()
         episodeCards.clear()
         watchedCards.clear()
         firstFocus = null
-        // a rebuilt page starts from the top: the old cards are gone
-        lastFocus = null
-        scroll.scrollTo(0, 0)
         val scale = resources.displayMetrics.widthPixels / 1280f
         // the same left edge as the title and rows of the other pages ("Фильмы", "Сериалы") and of the settings: the
         // padding is counted from the screen width, so an overridden screen size (a small TV) does not shift the page
@@ -131,7 +180,7 @@ class FavoritesPageFragment : Fragment() {
         content.addView(TextView(ctx).apply {
             text = "Закладки"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * scale)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 34f * scale)
             // the same distance from the title to the first card as on the pages of the catalog ("Фильмы", "Сериалы")
             setPadding(pad, (16 * scale).toInt(), 0, (18 * scale).toInt())
         })
@@ -156,6 +205,7 @@ class FavoritesPageFragment : Fragment() {
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f * scale)
                 setPadding(pad, (6 * scale).toInt(), 0, 0)
             })
+            lastFocus = viewAt(place)
             return
         }
 
@@ -248,6 +298,7 @@ class FavoritesPageFragment : Fragment() {
         }, pad, scale, pitch)
         // room under the last row for the focused card that grows
         content.addView(View(ctx), LinearLayout.LayoutParams(1, (24 * scale).toInt()))
+        lastFocus = viewAt(place)
     }
 
     /**
@@ -375,6 +426,7 @@ class FavoritesPageFragment : Fragment() {
         // a chip like the buttons of the catalog: its own focus state, the same for every button of the app
         val button = chipButton(ctx, scale, "")
         button.chipCaption = "Просмотренные (${views.size})"
+        watchedButton = button
         button.setOnClickListener {
             watchedOpen = !watchedOpen
             box.visibility = if (watchedOpen) View.VISIBLE else View.GONE
@@ -406,7 +458,7 @@ class FavoritesPageFragment : Fragment() {
         val header = TextView(requireContext()).apply {
             this.text = text
             setTextColor(TEXT_MUTED)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f * scale)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f * scale)
             setPadding(pad, if (first) 0 else (12 * scale).toInt(), 0, (6 * scale).toInt())
         }
         // the heading of the first block is not an anchor: the page scrolls to its very top, to the page title

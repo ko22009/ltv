@@ -118,7 +118,7 @@ class CatalogPageFragment : Fragment() {
         header.addView(TextView(requireContext()).apply {
             text = category.title
             setTextColor(android.graphics.Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 28f * scale)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 34f * scale)
         })
 
         // the buttons of the list: the filters and the sort order, made by the one button of the design system
