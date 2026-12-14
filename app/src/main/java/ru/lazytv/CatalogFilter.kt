@@ -72,6 +72,7 @@ data class CatalogFilter(
         return when {
             f.yearFrom == 0 && f.yearTo == 0 -> "все"
             f.yearFrom == 0 -> "до ${f.yearTo}"
+            f.yearTo == 0 -> "с ${f.yearFrom}"
             f.yearFrom == f.yearTo -> "${f.yearFrom}"
             else -> "${f.yearFrom}–${f.yearTo}"
         }
@@ -153,7 +154,7 @@ data class CatalogFilter(
         private fun nowYear() = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
 
         /** Reads a filter saved by any version of the app: bounds are ordered and clamped, missing keys keep defaults. */
-        fun parse(raw: String): CatalogFilter = runCatching {
+        fun parse(raw: String, tv: Boolean = false): CatalogFilter = runCatching {
             val o = JSONObject(raw)
             // older or hand-edited saves may lack the arrays: keep the rest of the filter instead of dropping it
             fun ints(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() } ?: emptySet()
@@ -165,12 +166,13 @@ data class CatalogFilter(
                 o.optString("age"), o.optBoolean("hide"),
                 // absent in filters saved by older versions
                 o.optString("rel"),
-            ).normalized()
+            ).normalized().effective(tv)
         }.getOrDefault(CatalogFilter())
 
         fun load(context: Context, category: String): CatalogFilter {
             val raw = prefs(context).getString("filter_$category", null) ?: return CatalogFilter()
-            return parse(raw)
+            // read-only: the stored json stays as saved, the returned filter matches what the query sends
+            return parse(raw, tv = category == "serials")
         }
 
         fun save(context: Context, category: String, filter: CatalogFilter) {
