@@ -34,55 +34,89 @@ data class CatalogFilter(
         ratingFrom != 1 || ratingTo != 10, age.isNotEmpty(), hideWatched, release.isNotEmpty(),
     ).count { it }
 
+    /**
+     * The same filter with bounds that can be sent to TMDB: saved ranges may come inverted or far out of limits
+     * (old versions, hand-edited backups), and a query built from them returns nothing while the caption shows
+     * a range the user never meant. Applied on read and again in [query] / [describe], so both always agree.
+     */
+    fun normalized(): CatalogFilter {
+        var from = if (yearFrom in 0..nowYear() + 1) yearFrom else 0
+        var to = if (yearTo in 0..nowYear() + 1) yearTo else 0
+        if (from != 0 && to != 0 && from > to) { val oldFrom = from; from = to; to = oldFrom }
+        val ratingLow = if (ratingFrom in 1..10) ratingFrom else 1
+        val ratingHigh = if (ratingTo in 1..10) ratingTo else 10
+        // "soon" and "out" bound the same TMDB date field the years do: a year bound on the wrong side of the
+        // release bound would ask for an empty list, so that year bound is dropped instead of yielding nothing
+        if (release == "soon" && to != 0 && "$to-12-31" < day(SOON_FROM)) to = 0
+        if (release == "out" && from != 0 && "$from-01-01" > day(0)) from = 0
+        return copy(
+            yearFrom = from, yearTo = to,
+            ratingFrom = minOf(ratingLow, ratingHigh), ratingTo = maxOf(ratingLow, ratingHigh),
+        )
+    }
+
+    /** The chosen years, "все" when both bounds are open; shared by the filter line and the filters screen. */
+    fun yearsText(): String {
+        val f = normalized()
+        return when {
+            f.yearFrom == 0 && f.yearTo == 0 -> "все"
+            f.yearFrom == 0 -> "до ${f.yearTo}"
+            f.yearFrom == f.yearTo -> "${f.yearFrom}"
+            else -> "${f.yearFrom}–${f.yearTo}"
+        }
+    }
+
+    /** The chosen rating range, "любой" when the whole range is allowed; shared by both places that show it. */
+    fun ratingText(): String {
+        val f = normalized()
+        return if (f.ratingFrom == 1 && f.ratingTo == 10) "любой" else "${f.ratingFrom}–${f.ratingTo}"
+    }
+
     /** What is chosen now, comma-separated, for the line under the list's buttons. */
     fun describe(category: Category): String {
+        val f = normalized()
         val parts = mutableListOf<String>()
         val pickedGenres = (if (category.tv) CatalogOptions.tvGenres else CatalogOptions.movieGenres)
-            .filter { it.first in genres }.map { it.second }
+            .filter { it.first in f.genres }.map { it.second }
         if (pickedGenres.isNotEmpty()) parts += pickedGenres.joinToString(", ")
         val pickedCountries = (CatalogOptions.popularCountries + CatalogOptions.otherCountries)
-            .filter { it.first in countries }.map { it.second }
+            .filter { it.first in f.countries }.map { it.second }
         if (pickedCountries.isNotEmpty()) parts += pickedCountries.joinToString(", ")
-        when {
-            yearFrom > 0 && yearTo > 0 -> parts += if (yearFrom == yearTo) "$yearFrom" else "$yearFrom–$yearTo"
-            yearFrom > 0 -> parts += "с $yearFrom"
-            yearTo > 0 -> parts += "до $yearTo"
-        }
-        if (ratingFrom != 1 || ratingTo != 10) parts += "рейтинг $ratingFrom–$ratingTo"
-        if (age.isNotEmpty()) parts += age
-        CatalogOptions.releases.firstOrNull { it.first == release && release.isNotEmpty() }?.let { parts += it.second }
-        if (hideWatched) parts += "без просмотренных"
+        if (f.yearFrom != 0 || f.yearTo != 0) parts += f.yearsText()
+        if (f.ratingFrom != 1 || f.ratingTo != 10) parts += "рейтинг ${f.ratingText()}"
+        if (f.age.isNotEmpty()) parts += f.age
+        CatalogOptions.releases.firstOrNull { it.first == f.release && f.release.isNotEmpty() }?.let { parts += it.second }
+        if (f.hideWatched) parts += "без просмотренных"
         return parts.joinToString(", ")
     }
 
     /** The part of the TMDB discover address that the filter adds. */
     fun query(tv: Boolean): String = buildString {
-        if (genres.isNotEmpty()) append("&with_genres=").append(genres.joinToString("|"))
-        if (countries.isNotEmpty()) append("&with_origin_country=").append(countries.joinToString("|"))
+        val f = normalized()
+        if (f.genres.isNotEmpty()) append("&with_genres=").append(f.genres.joinToString("|"))
+        if (f.countries.isNotEmpty()) append("&with_origin_country=").append(f.countries.joinToString("|"))
         val field = if (tv) "first_air_date" else "primary_release_date"
-        val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-        fun day(offset: Int) = format.format(java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }.time)
         val today = day(0)
-        val soon = !tv && release == "soon"
+        val soon = !tv && f.release == "soon"
         // the year bounds and the "released / not released yet" bounds share one field: one value each, the tighter of the two
-        val lower = listOfNotNull(if (yearFrom != 0) "$yearFrom-01-01" else null,
+        val lower = listOfNotNull(if (f.yearFrom != 0) "${f.yearFrom}-01-01" else null,
             // not out anywhere yet: a film premiered abroad is already on the internet, even if Russia gets it later
             if (soon) day(SOON_FROM) else null).maxOrNull()
         if (lower != null) append("&$field.gte=$lower")
-        val upper = listOfNotNull(if (yearTo != 0) "$yearTo-12-31" else null, if (!tv && release == "out") today else null).minOrNull()
+        val upper = listOfNotNull(if (f.yearTo != 0) "${f.yearTo}-12-31" else null, if (!tv && f.release == "out") today else null).minOrNull()
         if (upper != null) append("&$field.lte=$upper")
         // the cinemas of Russia: wide (3) and limited (2) theatrical releases, as in TMDB's own "now playing" list
-        if (!tv && (release == "now" || soon)) {
+        if (!tv && (f.release == "now" || soon)) {
             append("&region=RU&with_release_type=2%7C3")
             // the same window as TMDB's own "now playing" list, which gives the "В КИНО" mark: otherwise a film
             // could be in this filter and have no mark (or the other way round)
-            if (release == "now") append("&release_date.gte=").append(day(-NOW_DAYS_BACK)).append("&release_date.lte=").append(day(NOW_DAYS_AHEAD))
+            if (f.release == "now") append("&release_date.gte=").append(day(-NOW_DAYS_BACK)).append("&release_date.lte=").append(day(NOW_DAYS_AHEAD))
             else append("&release_date.gte=").append(day(SOON_FROM))
         }
-        if (ratingFrom != 1 || ratingTo != 10) {
-            append("&vote_average.gte=$ratingFrom&vote_average.lte=$ratingTo&vote_count.gte=50")
+        if (f.ratingFrom != 1 || f.ratingTo != 10) {
+            append("&vote_average.gte=${f.ratingFrom}&vote_average.lte=${f.ratingTo}&vote_count.gte=50")
         }
-        if (age.isNotEmpty()) append("&certification_country=RU&certification.lte=").append(age.replace("+", "%2B"))
+        if (f.age.isNotEmpty()) append("&certification_country=RU&certification.lte=").append(f.age.replace("+", "%2B"))
     }
 
     fun toJson(): String = JSONObject()
@@ -101,18 +135,28 @@ data class CatalogFilter(
         // kept apart from Settings: a change there redraws the whole menu, and the page would jump to its start
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS, 0)
 
+        /** A date the discover query uses, counted from today; ISO strings compare as dates. */
+        private fun day(offset: Int) = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }.time)
+
+        private fun nowYear() = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+
+        /** Reads a filter saved by any version of the app: bounds are ordered and clamped, missing keys keep defaults. */
+        fun parse(raw: String): CatalogFilter = runCatching {
+            val o = JSONObject(raw)
+            CatalogFilter(
+                (0 until o.getJSONArray("genres").length()).map { o.getJSONArray("genres").getInt(it) }.toSet(),
+                (0 until o.getJSONArray("countries").length()).map { o.getJSONArray("countries").getString(it) }.toSet(),
+                o.optInt("from"), o.optInt("to"), o.optInt("rfrom", 1), o.optInt("rto", 10),
+                o.optString("age"), o.optBoolean("hide"),
+                // absent in filters saved by older versions
+                o.optString("rel"),
+            ).normalized()
+        }.getOrDefault(CatalogFilter())
+
         fun load(context: Context, category: String): CatalogFilter {
             val raw = prefs(context).getString("filter_$category", null) ?: return CatalogFilter()
-            return runCatching {
-                val o = JSONObject(raw)
-                CatalogFilter(
-                    (0 until o.getJSONArray("genres").length()).map { o.getJSONArray("genres").getInt(it) }.toSet(),
-                    (0 until o.getJSONArray("countries").length()).map { o.getJSONArray("countries").getString(it) }.toSet(),
-                    o.getInt("from"), o.getInt("to"), o.getInt("rfrom"), o.getInt("rto"), o.getString("age"), o.getBoolean("hide"),
-                    // absent in filters saved by older versions
-                    o.optString("rel"),
-                )
-            }.getOrDefault(CatalogFilter())
+            return parse(raw)
         }
 
         fun save(context: Context, category: String, filter: CatalogFilter) {

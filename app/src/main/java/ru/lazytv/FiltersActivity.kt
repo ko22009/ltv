@@ -135,7 +135,7 @@ class FiltersActivity : Activity() {
         rows += row("Жанры", genresName.filter { it.first in filter.genres }.joinToString(", ") { it.second }.ifEmpty { "все" }) { showGenres() }
         rows += row("Страны", (CatalogOptions.popularCountries + CatalogOptions.otherCountries)
             .filter { it.first in filter.countries }.joinToString(", ") { it.second }.ifEmpty { "все" }) { showCountries() }
-        rows += row("Годы", yearsText()) { showYears() }
+        rows += row("Годы", filter.yearsText()) { showYears() }
         if (!category.tv) {
             fun releaseText() = CatalogOptions.releases.first { it.first == filter.release }.second.lowercase()
             rows += row("Выход", releaseText()) { shown ->
@@ -146,7 +146,7 @@ class FiltersActivity : Activity() {
                 }
             }
         }
-        rows += row("Рейтинг", ratingText()) { shown -> pickRating(shown) }
+        rows += row("Рейтинг", filter.ratingText()) { shown -> pickRating(shown) }
         rows += row("Возрастной рейтинг", filter.age.ifEmpty { "любой" }) { shown ->
             val marks = listOf("") + CatalogOptions.ages.map { it.first }
             val labels = listOf("Любой") + CatalogOptions.ages.map { "${it.second}  (${it.first})" }
@@ -179,9 +179,6 @@ class FiltersActivity : Activity() {
         pickLabel(title, values.map(label), values.indexOf(current)) { onPick(values[it]) }
     }
 
-    private fun ratingText(): String =
-        if (filter.ratingFrom == 1 && filter.ratingTo == 10) "любой" else "${filter.ratingFrom}–${filter.ratingTo}"
-
     /** Two-step dialog to pick rating range: "от" (reset, or 1..10), then "до" (from..10). */
     private fun pickRating(shown: TextView) {
         val numbers = (1..10).toList()
@@ -191,30 +188,23 @@ class FiltersActivity : Activity() {
         showChoice(this, "Рейтинг от", labels, currentFrom) { whichFrom ->
             if (whichFrom == 0) {
                 save(filter.copy(ratingFrom = 1, ratingTo = 10))
-                shown.text = ratingText()
+                shown.text = filter.ratingText()
                 return@showChoice
             }
             val fromVal = numbers[whichFrom - 1]
             if (fromVal == 10) {
                 save(filter.copy(ratingFrom = 10, ratingTo = 10))
-                shown.text = ratingText()
+                shown.text = filter.ratingText()
             } else {
                 val toNumbers = (fromVal..10).toList()
                 val toLabels = toNumbers.map { if (it == 10) "10  (без ограничений)" else it.toString() }
                 val currentToIdx = toNumbers.indexOf(filter.ratingTo.coerceAtLeast(fromVal))
                 showChoice(this, "Рейтинг до", toLabels, if (currentToIdx >= 0) currentToIdx else toNumbers.size - 1) { whichTo ->
                     save(filter.copy(ratingFrom = fromVal, ratingTo = toNumbers[whichTo]))
-                    shown.text = ratingText()
+                    shown.text = filter.ratingText()
                 }
             }
         }
-    }
-
-    private fun yearsText(): String = when {
-        filter.yearFrom == 0 && filter.yearTo == 0 -> "все"
-        filter.yearFrom == 0 -> "до ${filter.yearTo}"
-        filter.yearFrom == filter.yearTo -> "${filter.yearFrom}"
-        else -> "${filter.yearFrom}–${filter.yearTo}"
     }
 
     /** A cell of a choice screen: a mark and a caption; OK flips the mark. */
