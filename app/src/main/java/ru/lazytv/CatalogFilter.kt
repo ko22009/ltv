@@ -45,14 +45,25 @@ data class CatalogFilter(
         if (from != 0 && to != 0 && from > to) { val oldFrom = from; from = to; to = oldFrom }
         val ratingLow = if (ratingFrom in 1..10) ratingFrom else 1
         val ratingHigh = if (ratingTo in 1..10) ratingTo else 10
-        // "soon" and "out" bound the same TMDB date field the years do: a year bound on the wrong side of the
-        // release bound would ask for an empty list, so that year bound is dropped instead of yielding nothing
-        if (release == "soon" && to != 0 && "$to-12-31" < day(SOON_FROM)) to = 0
-        if (release == "out" && from != 0 && "$from-01-01" > day(0)) from = 0
         return copy(
             yearFrom = from, yearTo = to,
             ratingFrom = minOf(ratingLow, ratingHigh), ratingTo = maxOf(ratingLow, ratingHigh),
         )
+    }
+
+    /**
+     * Bounds as a query of this catalogue actually sends them. "soon" and "out" bound the same TMDB date field
+     * the years do: a year bound on the wrong side of the release bound would ask for an empty list, so it is
+     * dropped. Series have no release choice, so their years are left alone.
+     */
+    fun effective(tv: Boolean): CatalogFilter {
+        val f = normalized()
+        if (tv) return f
+        var from = f.yearFrom
+        var to = f.yearTo
+        if (f.release == "soon" && to != 0 && "$to-12-31" < day(SOON_FROM)) to = 0
+        if (f.release == "out" && from != 0 && "$from-01-01" > day(0)) from = 0
+        return f.copy(yearFrom = from, yearTo = to)
     }
 
     /** The chosen years, "все" when both bounds are open; shared by the filter line and the filters screen. */
@@ -74,7 +85,7 @@ data class CatalogFilter(
 
     /** What is chosen now, comma-separated, for the line under the list's buttons. */
     fun describe(category: Category): String {
-        val f = normalized()
+        val f = effective(category.tv)
         val parts = mutableListOf<String>()
         val pickedGenres = (if (category.tv) CatalogOptions.tvGenres else CatalogOptions.movieGenres)
             .filter { it.first in f.genres }.map { it.second }
@@ -92,7 +103,7 @@ data class CatalogFilter(
 
     /** The part of the TMDB discover address that the filter adds. */
     fun query(tv: Boolean): String = buildString {
-        val f = normalized()
+        val f = effective(tv)
         if (f.genres.isNotEmpty()) append("&with_genres=").append(f.genres.joinToString("|"))
         if (f.countries.isNotEmpty()) append("&with_origin_country=").append(f.countries.joinToString("|"))
         val field = if (tv) "first_air_date" else "primary_release_date"
@@ -144,9 +155,12 @@ data class CatalogFilter(
         /** Reads a filter saved by any version of the app: bounds are ordered and clamped, missing keys keep defaults. */
         fun parse(raw: String): CatalogFilter = runCatching {
             val o = JSONObject(raw)
+            // older or hand-edited saves may lack the arrays: keep the rest of the filter instead of dropping it
+            fun ints(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() } ?: emptySet()
+            fun texts(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
             CatalogFilter(
-                (0 until o.getJSONArray("genres").length()).map { o.getJSONArray("genres").getInt(it) }.toSet(),
-                (0 until o.getJSONArray("countries").length()).map { o.getJSONArray("countries").getString(it) }.toSet(),
+                ints("genres"),
+                texts("countries"),
                 o.optInt("from"), o.optInt("to"), o.optInt("rfrom", 1), o.optInt("rto", 10),
                 o.optString("age"), o.optBoolean("hide"),
                 // absent in filters saved by older versions

@@ -70,8 +70,8 @@ class CatalogFilterTest {
     @Test
     fun `years out of limits mean no bound and never reach TMDB`() {
         val f = CatalogFilter(yearFrom = -5, yearTo = now + 50)
-        assertEquals(0, f.normalized().yearFrom)
-        assertEquals(0, f.normalized().yearTo)
+        assertEquals(0, f.effective(tv = false).yearFrom)
+        assertEquals(0, f.effective(tv = false).yearTo)
         assertFalse(f.query(tv = false), f.query(tv = false).contains("release_date."))
         assertEquals("все", f.yearsText())
         assertEquals("", f.describe(movies))
@@ -90,7 +90,7 @@ class CatalogFilterTest {
     fun `inverted years past the new year limit are clamped before ordering`() {
         val f = CatalogFilter(yearFrom = now + 5, yearTo = 2020)
         // the future bound is dropped, the real one stays
-        assertEquals(0, f.normalized().yearFrom)
+        assertEquals(0, f.effective(tv = false).yearFrom)
         assertEquals(2020, f.normalized().yearTo)
         assertEquals("до 2020", f.describe(movies))
     }
@@ -98,8 +98,8 @@ class CatalogFilterTest {
     @Test
     fun `soon drops a year bound that can only be in the past`() {
         val f = CatalogFilter(yearFrom = 2015, yearTo = 2020, release = "soon")
-        assertEquals(0, f.normalized().yearTo)
-        assertEquals(2015, f.normalized().yearFrom)
+        assertEquals(0, f.effective(tv = false).yearTo)
+        assertEquals(2015, f.effective(tv = false).yearFrom)
         val q = f.query(tv = false)
         assertFalse(q, q.contains("lte=2020-12-31"))
         assertTrue(q, q.contains("primary_release_date.gte="))
@@ -110,14 +110,14 @@ class CatalogFilterTest {
     @Test
     fun `soon keeps a year bound on the release side`() {
         val f = CatalogFilter(yearTo = now + 1, release = "soon")
-        assertEquals(now + 1, f.normalized().yearTo)
+        assertEquals(now + 1, f.effective(tv = false).yearTo)
         assertTrue(f.query(tv = false), f.query(tv = false).contains("lte=${now + 1}-12-31"))
     }
 
     @Test
     fun `out drops a year bound in the future`() {
         val f = CatalogFilter(yearFrom = now + 1, yearTo = now + 1, release = "out")
-        assertEquals(0, f.normalized().yearFrom)
+        assertEquals(0, f.effective(tv = false).yearFrom)
         val q = f.query(tv = false)
         assertFalse(q, q.contains("gte=${now + 1}-01-01"))
         assertTrue(q, q.contains("primary_release_date.lte="))
@@ -127,7 +127,53 @@ class CatalogFilterTest {
     @Test
     fun `out keeps a year bound in the past`() {
         val f = CatalogFilter(yearFrom = 2000, release = "out")
-        assertEquals(2000, f.normalized().yearFrom)
+        assertEquals(2000, f.effective(tv = false).yearFrom)
         assertTrue(f.query(tv = false), f.query(tv = false).contains("gte=2000-01-01"))
     }
+
+    @Test
+    fun `json without genre and country lists keeps the rest of the filter`() {
+        val sparse = """{"from":2020,"to":2024,"rfrom":5,"rto":8,"age":"16+","hide":true,"rel":"out"}"""
+        assertEquals(
+            CatalogFilter(yearFrom = 2020, yearTo = 2024, ratingFrom = 5, ratingTo = 8, age = "16+", hideWatched = true, release = "out"),
+            CatalogFilter.parse(sparse),
+        )
+    }
+
+    @Test
+    fun `series get ordered years without the release rules of films`() {
+        val serials = Category(id = "serials", title = "Сериалы", tv = true, query = "", color = 0, onByDefault = true)
+        val f = CatalogFilter(yearFrom = 2024, yearTo = 2020)
+        val q = f.query(tv = true)
+        assertTrue(q, q.contains("first_air_date.gte=2020-01-01"))
+        assertTrue(q, q.contains("first_air_date.lte=2024-12-31"))
+        assertEquals("2020–2024", f.describe(serials))
+        // a release word never comes from the series screen: the year bound must survive it
+        val stale = CatalogFilter(yearTo = 2020, release = "soon")
+        assertEquals(2020, stale.effective(tv = true).yearTo)
+        assertEquals(0, stale.effective(tv = false).yearTo)
+        assertTrue(stale.query(tv = true), stale.query(tv = true).contains("lte=2020-12-31"))
+    }
+
+    @Test
+    fun `normalisation is idempotent`() {
+        val f = CatalogFilter(yearFrom = 2024, yearTo = 2020, ratingFrom = 8, ratingTo = 5, release = "soon")
+        val once = f.normalized()
+        assertEquals(once, once.normalized())
+        val effective = f.effective(tv = false)
+        assertEquals(effective, effective.normalized().effective(tv = false))
+    }
+
+    @Test
+    fun `soon asks TMDB from the first day after the cinema window`() {
+        val f = CatalogFilter(yearFrom = 2015, yearTo = 2020, release = "soon")
+        val before = day(4)
+        val q = f.query(tv = false)
+        val after = day(4)
+        assertTrue(q, q.contains("primary_release_date.gte=$before") || q.contains("primary_release_date.gte=$after"))
+        assertTrue(q, q.contains("release_date.gte=$before") || q.contains("release_date.gte=$after"))
+    }
+
+    private fun day(offset: Int) = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        .format(Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, offset) }.time)
 }
